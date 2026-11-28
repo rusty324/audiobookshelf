@@ -11,8 +11,8 @@ This document records how this fork (`rusty324/audiobookshelf`) differs from ups
 - **Upstream commit at sync:** `743d9152` — Normalize RouterBasePath env variable
 - **Sync merge commit:** `d1d62cc3`
 - **Version:** 2.37.1
-- **Fork-only commits on `origin/master`:** 32
-- **Net divergence:** 78 files changed, 8286 insertions(+), 873 deletions(-)
+- **Fork-only commits on `origin/master`:** 36
+- **Net divergence:** 85 files changed, 9129 insertions(+), 877 deletions(-)
 
 <!-- SYNC-STATUS:END -->
 
@@ -31,10 +31,10 @@ The script works entirely from local history — no network access to upstream i
 
 ## Client policy: both clients (freeze lifted 2026-11-28)
 
-**Fork features are built for both the Vue client (`client/`) and the React client (`rusty324/audiobookshelf-client-react`).** The Vue client was frozen from 2026-10-13 (PR #22) and unfrozen on 2026-11-28 at the owner's request, with the features added to React during the freeze ported back:
+**Fork features are built for both the Vue client (`client/`) and the React client (`rusty324/audiobookshelf-client-react`).** The Vue client was frozen from 2026-10-13 (PR #22) and unfrozen on 2026-11-28 at the owner's request (PR #29 — `50f16c9`), with the features added to React during the freeze ported back:
 
 - **Anthology stories** — see the entry below.
-- **Listening log reliability** (React PR #9) — a failed flush is retried once instead of losing the batch, and buffered events are sent when the tab is hidden or closed.
+- **Listening log reliability** (React PR #9) — a failed flush is retried once instead of losing the batch, and buffered events are sent when the tab is hidden or closed. Porting it found a flaw in the React version: a batch retried after the player had moved to a new session was sent under the new session's id. The Vue port drops such a batch, and React PR #10 (`d51c22a`) fixed React the same way.
 
 Upstream is moving to React and no longer reviews Vue frontend changes, so Vue-side fork work is maintained here only. This repository is also the server, and every fork feature with server logic lives here regardless of client.
 
@@ -159,7 +159,7 @@ Sequence handling is deliberate: sequences are free text in Audiobookshelf, so c
 
 **Known limitation:** deleting every real book in a series removes the series, and placeholders cascade with it.
 
-### Anthology stories (PR #26 — `73f3cd7`; React PR #8 — `cff321d`)
+### Anthology stories (PR #26 — `73f3cd7`; React PR #8 — `cff321d`; Vue PR #29 — `50f16c9`)
 
 Lets a book that collects several stories place each story at its own position in a series, e.g. _Tales From The Folly_ with one story at Rivers of London **2.5** and another at **4.5**. Built in React first, during the Vue freeze, then ported to Vue when the freeze was lifted.
 
@@ -198,6 +198,14 @@ Upstream has Prettier (formatting) but no ESLint (correctness). This fork adds b
 - `package.json`, `client/package.json` — `lint` / `lint:fix` scripts and ESLint devDependencies.
 
 Configs keep high-value bug rules as **errors** and downgrade pre-existing stylistic noise to **warnings** (162 server + 84 client) so the gate is meaningful without a full-codebase rewrite.
+
+### Vue component tests run in Electron (PR #30 — `63bb93b`)
+
+The **Run Component Tests** job crashed as its second spec started, with `* is not a valid URL` from Cypress's own server code, before any assertion failed. It reproduced on unchanged `master`. The cause was the runner image moving to `ubuntu-26.04` with **Chrome 158**, which the pinned **Cypress 13.7.3** cannot drive. The job last passed on 2026-10-13 and did not run again until PR #29, the first `client/` change since.
+
+`npm test` in `client/` now passes `--browser electron`, the Chromium build bundled with Cypress, so it always matches the Cypress version and a runner Chrome update cannot break the job again. All 6 specs (105 tests) pass. `test-visually` stays on Chrome, since it is interactive.
+
+**Cypress cannot simply be upgraded:** Cypress 14 dropped the Nuxt 2 component dev server (`framework: "nuxt"`) that `client/cypress.config.js` uses, so moving past 13.x means reworking the test setup.
 
 ### Docker Compose builds locally (PR #3 — `7d1a62b`)
 
@@ -244,7 +252,7 @@ Applied after the v2.36.0 sync, which had raised runtime criticals from 1 to 3.
 
 ---
 
-### Fork handlers that could exit the server (review, 2026-11-15)
+### Fork handlers that could exit the server (PR #28 — `065b936`)
 
 `server/Server.js` answers any unhandled promise rejection with `process.exit(1)`, and Express 4 does not catch a rejected async route handler. So a throw in a fork handler outside a `try` restarted the whole server. Covered by `test/server/controllers/ForkFixes.test.js`.
 
@@ -263,6 +271,7 @@ No fork branches are currently unmerged — everything in sections 1–3 is on `
 ### Known deferred items
 
 - **Major dependency bumps.** After PR #10 the remaining **13 advisories all require breaking majors**, so there is no safe fruit left to pick: `axios` → 1.x, `nodemailer` → 9.x, and the `sqlite3` → 6.x native-module cluster (`sqlite3`, `tar`, `node-gyp`, `make-fetch-happen`, `cacache`). The last remaining **critical (`tar`)** is inside that cluster, so only the `sqlite3` bump can clear it. `sqlite3` is a compiled native module on the database path — verify the DB opens and migrations run, not just that the unit tests pass.
+- **GitHub Actions on Node 20.** Every workflow run warns that `actions/checkout@v4` and `actions/setup-node@v4` target Node 20, which GitHub now forces onto Node 24. Nothing fails yet; bumping to the actions' Node 24 majors clears it.
 - **`LibraryItem.hasAudioTracks`** is defined as _both_ a getter and a method; the method wins, so property-style call sites (`libraryItem.hasAudioTracks`) get a truthy function reference instead of a boolean and those guards never fire. Left as an ESLint warning pending a focused fix.
 
 ---
@@ -359,7 +368,7 @@ PASS  series reorder (3, middle swap)
 | **Listening log**              | ✅ **Ported** — React PR #3 (`5dddbd3`), log UI **and** player event emission                                                       |
 | **JSON library export**        | ✅ **Ported** — React PR #4 (`4534650`)                                                                                             |
 | **Series placeholders**        | ✅ **Ported** — React PR #6 (`8ccd4254`)                                                                                            |
-| **Anthology stories**          | ✅ **Built React-first** — React PR #8 (`cff321d`), then ported back to Vue                                                         |
+| **Anthology stories**          | ✅ **Built React-first** — React PR #8 (`cff321d`), then ported back to Vue in PR #29 (`50f16c9`)                                   |
 | **Organize into folders** (UI) | ⚠️ Not ported. Depends on this fork's server-only `POST /api/items/:id/organize`, so it is useful only against this server.         |
 | Four one-line Vue bug fixes    | No action needed — they fix Vue code the rewrite does not carry over.                                                               |
 | `client/.eslintrc.js`          | Obsolete; the React repo has its own `eslint.config.js`.                                                                            |
