@@ -1,58 +1,58 @@
-### EXAMPLE DOCKER COMPOSE ###
-# Two instances of this fork, side by side on the same media, so the Vue and
-# React clients can be compared:
+### FORK COMPARISON DOCKER COMPOSE ###
+# Runs this fork twice, once per client, next to your OFFICIAL Audiobookshelf
+# instance (which keeps running from its own compose file, untouched):
 #
-#   Vue client    http://localhost:13378   service: audiobookshelf
-#   React client  http://localhost:13379   service: audiobookshelf-react
+#   Official (your existing setup)   http://localhost:13378
+#   Fork, Vue client                 http://localhost:13380   service: fork-vue
+#   Fork, React client               http://localhost:13381   service: fork-react
 #
-#   docker compose up -d --build                         # both
-#   docker compose up -d --build audiobookshelf          # Vue only
-#   docker compose up -d --build audiobookshelf-react    # React only
+# First time: seed both fork instances with a copy of the official instance's
+# users, libraries and progress (see scripts/seed-fork-instances.sh), then
 #
-# A server serves exactly one client, so these are two separate servers. Each
-# has its OWN config (database) and metadata: users, libraries, listening
-# progress, bookmarks and edits are not shared between them, and each scans
-# the media itself. Never point both at the same config directory: two
-# servers writing one SQLite database at once can corrupt it.
+#   docker compose up -d --build                  # both fork instances
+#   docker compose up -d --build fork-vue         # or just one
+#
+# Settings below can be overridden in a .env file next to this one:
+#
+#   AUDIOBOOKS_DIR    host folder with your audiobooks   (default /mnt/media/audiobooks)
+#   AUDIOBOOKS_MOUNT  where it appears INSIDE the container (default /audiobooks)
+#
+# AUDIOBOOKS_MOUNT must be the same path your official container mounts the
+# audiobooks at: libraries store that in-container path, and the copied
+# database points at it. The seed script prints the paths it finds.
+#
+# Safety:
+# - Each fork instance has its OWN copy of the database under ./fork-data.
+#   Never point a fork instance at the official config directory: two servers
+#   writing one SQLite database at once can corrupt it.
+# - The media is mounted READ-ONLY in both fork instances, so only your
+#   official instance ever writes to it. Anything in a fork instance that
+#   writes into the media folders fails there by design: organize into
+#   folders, uploads, podcast downloads, embed metadata, and covers or
+#   metadata stored next to the book.
 services:
-  audiobookshelf:
-    # Vue client: this fork's server and Vue client, built from this
-    # repository's own Dockerfile. Uses ./config and ./metadata, so an existing
-    # instance keeps its data.
+  fork-vue:
+    # This fork's server and Vue client, from this repository's Dockerfile
     build:
       context: .
-    image: audiobookshelf:local
-    # ABS runs on port 13378 by default. If you want to change
-    # the port, only change the external port, not the internal port
+    image: audiobookshelf-fork-vue:local
     ports:
-      - 13378:80
+      - 13380:80
     volumes:
-      # These volumes are needed to keep your library persistent
-      # and allow media to be accessed by the ABS server.
-      # The path to the left of the colon is the path on your computer,
-      # and the path to the right of the colon is where the data is
-      # available to ABS in Docker.
-      # You can change these media directories or add as many as you want
-      - ./audiobooks:/audiobooks
-      - ./podcasts:/podcasts
-      # The metadata directory can be stored anywhere on your computer
-      - ./metadata:/metadata
-      # The config directory needs to be on the same physical machine
-      # you are running ABS on
-      - ./config:/config
+      - ${AUDIOBOOKS_DIR:-/mnt/media/audiobooks}:${AUDIOBOOKS_MOUNT:-/audiobooks}:ro
+      # Podcasts: uncomment and match the official container's path if you use them
+      # - /mnt/media/podcasts:/podcasts:ro
+      - ./fork-data/vue/config:/config
+      - ./fork-data/vue/metadata:/metadata
     restart: unless-stopped
-    # You can use the following user directive to run the ABS
-    # docker container as a specific user. You will need to change
-    # the UID and GID to the correct values for your user.
     # user: 1000:1000
 
-  audiobookshelf-react:
-    # React client: this fork's server together with this fork's React client,
-    # built from the React repo's own Dockerfile. The React side is fetched
-    # from GitHub at build time, so only this repository needs to be on disk;
-    # each rebuild picks up whatever is on the React fork's master branch.
-    # Needs Docker Compose 2.17+ (for additional_contexts) and network access
-    # to GitHub during the build.
+  fork-react:
+    # This fork's server together with this fork's React client, from the
+    # React repo's own Dockerfile. The React side is fetched from GitHub at
+    # build time, so only this repository needs to be on disk; each rebuild
+    # picks up whatever is on the React fork's master branch. Needs Docker
+    # Compose 2.17+ (for additional_contexts) and GitHub access during builds.
     build:
       context: https://github.com/rusty324/audiobookshelf-client-react.git#master
       dockerfile: Dockerfile
@@ -60,21 +60,13 @@ services:
         # Names the Dockerfile expects: the React client, and this server
         abs-client: https://github.com/rusty324/audiobookshelf-client-react.git#master
         abs-server: .
-    image: audiobookshelf-react:local
+    image: audiobookshelf-fork-react:local
     ports:
-      - 13379:80
+      - 13381:80
     volumes:
-      # The same media as the Vue instance, mounted READ-ONLY, so the two
-      # servers never write the same files. Anything here that writes into
-      # the media folders fails on this instance: organize into folders,
-      # covers or metadata saved next to the book, uploads, podcast episode
-      # downloads, and "embed metadata". Make those changes on the Vue
-      # instance (port 13378), then rescan here to pick them up.
-      - ./audiobooks:/audiobooks:ro
-      - ./podcasts:/podcasts:ro
-      # Separate from the Vue instance's: this server's own database and
-      # its covers, cache and logs
-      - ./metadata-react:/metadata
-      - ./config-react:/config
+      - ${AUDIOBOOKS_DIR:-/mnt/media/audiobooks}:${AUDIOBOOKS_MOUNT:-/audiobooks}:ro
+      # - /mnt/media/podcasts:/podcasts:ro
+      - ./fork-data/react/config:/config
+      - ./fork-data/react/metadata:/metadata
     restart: unless-stopped
     # user: 1000:1000
