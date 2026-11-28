@@ -11,8 +11,8 @@ This document records how this fork (`rusty324/audiobookshelf`) differs from ups
 - **Upstream commit at sync:** `743d9152` — Normalize RouterBasePath env variable
 - **Sync merge commit:** `d1d62cc3`
 - **Version:** 2.37.1
-- **Fork-only commits on `origin/master`:** 36
-- **Net divergence:** 85 files changed, 9129 insertions(+), 877 deletions(-)
+- **Fork-only commits on `origin/master`:** 38
+- **Net divergence:** 95 files changed, 9165 insertions(+), 904 deletions(-)
 
 <!-- SYNC-STATUS:END -->
 
@@ -207,6 +207,17 @@ The **Run Component Tests** job crashed as its second spec started, with `* is n
 
 **Cypress cannot simply be upgraded:** Cypress 14 dropped the Nuxt 2 component dev server (`framework: "nuxt"`) that `client/cypress.config.js` uses, so moving past 13.x means reworking the test setup.
 
+### GitHub Actions on Node 24 (PR #32 — `2c7316e`; React PR #11)
+
+Every workflow run warned that its actions targeted Node 20, which GitHub now forces onto Node 24. Each action moved to the **lowest major whose `action.yml` declares `using: node24`**, the smallest change that clears the warning, after checking that every input the workflows pass still exists there:
+
+- Server repo: `actions/checkout` v5, `actions/setup-node` v5, `actions/cache` v5, `actions/github-script` v8, `docker/build-push-action` v7, `docker/login-action` v4, `docker/metadata-action` v6, `docker/setup-buildx-action` v4, `docker/setup-qemu-action` v4, `github/codeql-action` v4, `peter-evans/repository-dispatch` v4. `lint.yml` also ran the lint itself on end-of-life Node 20 and now uses Node 24 like the other workflows.
+- React repo: `actions/checkout` v5, `actions/setup-node` v5, `pnpm/action-setup` v5, `peter-evans/repository-dispatch` v4 (that workflow only runs on upstream's repository).
+
+**Still on Node 20**, with no Node 24 release to move to: `audiobookshelf/audiobookshelf-i18n-updater@v1.3.0` (upstream's action) and `gcampbell-msft/fixed-pending-release` (pinned to a commit). The Docker, CodeQL, i18n and release workflows only run on tags, schedules or manual dispatch, so their first such run is the first real test of the new majors.
+
+Upstream syncs may conflict on these `uses:` lines if upstream bumps them differently; take whichever major is newer.
+
 ### Docker Compose builds locally (PR #3 — `7d1a62b`)
 
 - `docker-compose.yml` — service now builds from this repo's `Dockerfile` (`build: context: .`, tagged `audiobookshelf:local`) instead of pulling `ghcr.io/advplyr/audiobookshelf:latest`, so the running container reflects this fork's code. **Rebuild with `docker compose up -d --build` after merging any change.**
@@ -271,7 +282,6 @@ No fork branches are currently unmerged — everything in sections 1–3 is on `
 ### Known deferred items
 
 - **Major dependency bumps.** After PR #10 the remaining **13 advisories all require breaking majors**, so there is no safe fruit left to pick: `axios` → 1.x, `nodemailer` → 9.x, and the `sqlite3` → 6.x native-module cluster (`sqlite3`, `tar`, `node-gyp`, `make-fetch-happen`, `cacache`). The last remaining **critical (`tar`)** is inside that cluster, so only the `sqlite3` bump can clear it. `sqlite3` is a compiled native module on the database path — verify the DB opens and migrations run, not just that the unit tests pass.
-- **GitHub Actions on Node 20.** Every workflow run warns that `actions/checkout@v4` and `actions/setup-node@v4` target Node 20, which GitHub now forces onto Node 24. Nothing fails yet; bumping to the actions' Node 24 majors clears it.
 - **`LibraryItem.hasAudioTracks`** is defined as _both_ a getter and a method; the method wins, so property-style call sites (`libraryItem.hasAudioTracks`) get a truthy function reference instead of a boolean and those guards never fire. Left as an ESLint warning pending a focused fix.
 
 ---
