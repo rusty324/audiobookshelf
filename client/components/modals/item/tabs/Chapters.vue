@@ -7,6 +7,8 @@
         <ui-btn v-if="userCanUpdate" :to="`/audiobook/${libraryItem.id}/chapters`" @click="clickAddChapters">{{ $strings.ButtonAddChapters }}</ui-btn>
       </div>
     </div>
+    <!-- Stories are ranges of chapters, so they are marked here -->
+    <widgets-anthology-stories-editor v-if="chapters.length && userCanUpdate" :library-item="libraryItem" />
   </div>
 </template>
 

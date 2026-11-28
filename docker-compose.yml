@@ -9,7 +9,7 @@ services:
     #   docker compose up -d --build
     #
     # Needs Docker Compose 2.17+ (for additional_contexts) and network access
-    # to GitHub during the build. To run the frozen Vue client instead, use
+    # to GitHub during the build. To run the Vue client instead, use
     # docker-compose.vue.yml.
     build:
       context: https://github.com/rusty324/audiobookshelf-client-react.git#master

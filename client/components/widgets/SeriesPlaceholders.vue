@@ -126,7 +126,11 @@ export default {
     }
   },
   methods: {
-    async loadPlaceholders() {
+    /**
+     * @param {boolean} [changed] - true after an add, edit, remove or promote,
+     *   so the series reading order above can reload too
+     */
+    async loadPlaceholders(changed = false) {
       if (!this.seriesId) return
       const data = await this.$axios.$get(`/api/series/${this.seriesId}/placeholders`).catch((error) => {
         console.error('Failed to load series placeholders', error)
@@ -134,6 +138,7 @@ export default {
       })
       this.placeholders = data?.placeholders || []
       this.loaded = true
+      if (changed) this.$eventBus.$emit('series-placeholders-updated', this.seriesId)
     },
     resetForm() {
       this.form.title = ''
@@ -176,7 +181,7 @@ export default {
       if (!result) return
 
       this.cancelForm()
-      await this.loadPlaceholders()
+      await this.loadPlaceholders(true)
     },
     async findMissingBooks() {
       this.loadingSuggestions = true
@@ -241,7 +246,7 @@ export default {
       }
 
       this.dismissSuggestions()
-      await this.loadPlaceholders()
+      await this.loadPlaceholders(true)
     },
     async promotePlaceholder(placeholder) {
       const payload = {
@@ -255,7 +260,7 @@ export default {
           })
           if (!result) return
           this.$toast.success(this.$strings.ToastPlaceholderPromoted)
-          await this.loadPlaceholders()
+          await this.loadPlaceholders(true)
           // The grid above picks the new book up from the server's 'item_added'
           // socket event, the same path the scanner uses
         },
@@ -276,7 +281,7 @@ export default {
               this.$toast.error(this.$strings.ToastSeriesPlaceholderFailed)
               return false
             })
-          if (success) await this.loadPlaceholders()
+          if (success) await this.loadPlaceholders(true)
         },
         type: 'yesNo'
       }

@@ -10,6 +10,7 @@ const Database = require('../Database')
 const zipHelpers = require('../utils/zipHelpers')
 const { reqSupportsWebp, clampPositiveInt } = require('../utils/index')
 const { ScanResult, AudioMimeType } = require('../utils/constants')
+const anthologyStories = require('../utils/anthologyStories')
 const { getAudioMimeTypeFromExtname, encodeUriPath, filePathToPOSIX, isSameOrSubPath, sanitizeFilename, buildBookOrganizeRelParts } = require('../utils/fileUtils')
 const Watcher = require('../Watcher')
 const LibraryItemScanner = require('../scanner/LibraryItemScanner')
@@ -931,6 +932,14 @@ class LibraryItemController {
       title: book.title
     })
     const cleanedParts = relParts.filter(Boolean).map((part) => sanitizeFilename(part))
+    // The last part is the book's own folder. A title that is empty, or that
+    // sanitizes away to nothing, would drop out and leave the author or series
+    // folder as the target - moving this book to be that whole folder.
+    const titlePart = cleanedParts[cleanedParts.length - 1]
+    if (!(book.title || '').trim() || !titlePart) {
+      Logger.error(`[LibraryItemController] organize: "${req.libraryItem.id}" has no usable title to name its folder`)
+      return res.status(400).send('This item needs a title before it can be organized')
+    }
     if (!cleanedParts.length) {
       Logger.error(`[LibraryItemController] organize: Could not build a target path for "${book.title}" (missing author/series/title)`)
       return res.status(400).send('Not enough metadata to organize this item')
@@ -965,6 +974,13 @@ class LibraryItemController {
       return res.status(409).send('A file or folder already exists at the target location')
     }
 
+    // A book that currently IS the author (or series) folder would be moved
+    // into itself, which the filesystem refuses with an unhelpful error
+    if (!isFile && isSameOrSubPath(oldPath, newPath)) {
+      Logger.error(`[LibraryItemController] organize: Target "${newPath}" is inside the item's current folder "${oldPath}"`)
+      return res.status(409).send("The target folder is inside this item's current folder. Move its files into a folder of their own first")
+    }
+
     const oldParentDir = filePathToPOSIX(Path.dirname(oldPath))
 
     Logger.info(`[LibraryItemController] organize: Moving "${oldPath}" to "${isFile ? destFilePath : newPath}"`)
@@ -984,24 +1000,36 @@ class LibraryItemController {
       return res.status(500).send('Failed to move files')
     }
 
-    // Best-effort cleanup of now-empty old parent directories (never above the library folder)
-    await removeEmptyParentDirs(oldParentDir, folderPath)
+    // The files have moved. Whatever happens from here on must not go
+    // unhandled: an unhandled rejection exits the server (Server.js), and it
+    // would do so with the database still pointing at the old location and
+    // the watcher still ignoring both folders.
+    let result = null
+    let libraryItem = null
+    try {
+      // Best-effort cleanup of now-empty old parent directories (never above the library folder)
+      await removeEmptyParentDirs(oldParentDir, folderPath)
 
-    // Re-sync the database record and all file/media paths from the new location
-    const result = await LibraryItemScanner.scanLibraryItem(req.libraryItem.id, {
-      path: newPath,
-      relPath: newRelPath,
-      libraryFolderId: folder.id,
-      isFile: false
-    })
-    await Database.resetLibraryIssuesFilterData(req.libraryItem.libraryId)
+      // Re-sync the database record and all file/media paths from the new location
+      result = await LibraryItemScanner.scanLibraryItem(req.libraryItem.id, {
+        path: newPath,
+        relPath: newRelPath,
+        libraryFolderId: folder.id,
+        isFile: false
+      })
 
-    Watcher.removeIgnoreDir(oldPath)
-    Watcher.removeIgnoreDir(newPath)
+      await Database.resetLibraryIssuesFilterData(req.libraryItem.libraryId)
 
-    const libraryItem = await Database.libraryItemModel.getExpandedById(req.libraryItem.id)
-    if (libraryItem) {
-      SocketAuthority.libraryItemEmitter('item_updated', libraryItem)
+      libraryItem = await Database.libraryItemModel.getExpandedById(req.libraryItem.id)
+      if (libraryItem) {
+        SocketAuthority.libraryItemEmitter('item_updated', libraryItem)
+      }
+    } catch (error) {
+      Logger.error(`[LibraryItemController] organize: Moved "${book.title}" to "${newPath}" but failed to re-sync it`, error)
+      return res.status(500).send('The files were moved, but updating the library failed. Scan the library to pick up the new location')
+    } finally {
+      Watcher.removeIgnoreDir(oldPath)
+      Watcher.removeIgnoreDir(newPath)
     }
 
     res.json({
@@ -1352,6 +1380,105 @@ class LibraryItemController {
    * @param {Response} res
    * @param {NextFunction} next
    */
+  /**
+   * GET /api/items/:id/stories
+   *
+   * The anthology stories in a book, in playback order. An empty list means
+   * the book is not an anthology.
+   *
+   * @param {LibraryItemControllerRequest} req
+   * @param {Response} res
+   */
+  async getStories(req, res) {
+    if (!req.libraryItem.isBook) {
+      return res.status(400).send('Only books can have anthology stories')
+    }
+    const stories = await Database.anthologyStoryModel.getForBook(req.libraryItem.media.id)
+    res.json({ stories: stories.map((s) => s.toJSONForClient()) })
+  }
+
+  /**
+   * PATCH /api/items/:id/stories
+   *
+   * Replace a book's anthology stories with the submitted list. The list is
+   * saved whole because its rules span stories (no two may overlap), and the
+   * editor works on the whole list anyway. An empty list stops the book being
+   * an anthology.
+   *
+   * PATCH rather than PUT on purpose: LibraryItemController.middleware checks
+   * canUpdate only for PATCH and POST.
+   *
+   * @param {LibraryItemControllerRequest} req
+   * @param {Response} res
+   */
+  async updateStories(req, res) {
+    if (!req.user.canUpdate) {
+      return res.sendStatus(403)
+    }
+    if (!req.libraryItem.isBook) {
+      return res.status(400).send('Only books can have anthology stories')
+    }
+
+    const result = anthologyStories.sanitizeStories(req.body?.stories, { duration: req.libraryItem.media.duration })
+    if (result.error) {
+      return res.status(400).send(result.error)
+    }
+
+    const libraryId = req.libraryItem.libraryId
+    const bookId = req.libraryItem.media.id
+
+    // Resolve series by name first, the same way the book editor does, so a
+    // story can name any series, new ones included. Done outside the write
+    // transaction because Series.findOrCreateByNameAndLibrary takes none.
+    const seriesIdByName = new Map()
+    for (const story of result.stories) {
+      if (!story.seriesName) continue
+      const key = story.seriesName.toLowerCase()
+      if (seriesIdByName.has(key)) continue
+      let series = await Database.seriesModel.getByNameAndLibrary(story.seriesName, libraryId)
+      if (!series) {
+        series = await Database.seriesModel.findOrCreateByNameAndLibrary(story.seriesName, libraryId)
+        Database.addSeriesToFilterData(libraryId, series.name, series.id)
+      }
+      seriesIdByName.set(key, series.id)
+    }
+
+    // Series the old stories used, so any left holding nothing can be removed
+    const previousStories = await Database.anthologyStoryModel.findAll({ where: { bookId }, attributes: ['seriesId'] })
+    const previousSeriesIds = [...new Set(previousStories.map((s) => s.seriesId).filter(Boolean))]
+
+    const transaction = await Database.sequelize.transaction()
+    try {
+      await Database.anthologyStoryModel.destroy({ where: { bookId }, transaction })
+      if (result.stories.length) {
+        await Database.anthologyStoryModel.bulkCreate(
+          result.stories.map((story) => ({
+            bookId,
+            seriesId: story.seriesName ? seriesIdByName.get(story.seriesName.toLowerCase()) : null,
+            title: story.title,
+            startTime: story.startTime,
+            endTime: story.endTime,
+            sequence: story.sequence
+          })),
+          { transaction }
+        )
+      }
+      await transaction.commit()
+    } catch (error) {
+      await transaction.rollback()
+      Logger.error(`[LibraryItemController] Failed to save anthology stories for "${req.libraryItem.media.title}": ${error.message}`)
+      return res.status(500).send('Failed to save anthology stories')
+    }
+
+    Logger.info(`[LibraryItemController] Saved ${result.stories.length} anthology stories for "${req.libraryItem.media.title}"`)
+
+    const keptSeriesIds = new Set(seriesIdByName.values())
+    await this.checkRemoveEmptySeries(previousSeriesIds.filter((id) => !keptSeriesIds.has(id)))
+
+    const stories = await Database.anthologyStoryModel.getForBook(bookId)
+    res.json({ stories: stories.map((s) => s.toJSONForClient()) })
+  }
+
   async middleware(req, res, next) {
     req.libraryItem = await Database.libraryItemModel.getExpandedById(req.params.id)
     if (!req.libraryItem?.media) return res.sendStatus(404)
