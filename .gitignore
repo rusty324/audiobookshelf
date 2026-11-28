@@ -2,11 +2,13 @@
 /dev.js
 **/node_modules/
 /config/
+/config-react/
 /audiobooks/
 /audiobooks2/
 /podcasts/
 /media/
 /metadata/
+/metadata-react/
 /plugins/
 /client/.nuxt/
 /client/dist/

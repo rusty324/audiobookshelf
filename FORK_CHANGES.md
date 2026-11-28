@@ -11,8 +11,8 @@ This document records how this fork (`rusty324/audiobookshelf`) differs from ups
 - **Upstream commit at sync:** `743d9152` — Normalize RouterBasePath env variable
 - **Sync merge commit:** `d1d62cc3`
 - **Version:** 2.37.1
-- **Fork-only commits on `origin/master`:** 38
-- **Net divergence:** 95 files changed, 9165 insertions(+), 904 deletions(-)
+- **Fork-only commits on `origin/master`:** 39
+- **Net divergence:** 95 files changed, 9175 insertions(+), 904 deletions(-)
 
 <!-- SYNC-STATUS:END -->
 
@@ -38,7 +38,9 @@ The script works entirely from local history — no network access to upstream i
 
 Upstream is moving to React and no longer reviews Vue frontend changes, so Vue-side fork work is maintained here only. This repository is also the server, and every fork feature with server logic lives here regardless of client.
 
-> **Which client the deployed instance shows:** the server serves exactly one client, the Vue build by default or the React client when `REACT_CLIENT_PATH` is set. `docker-compose.yml` builds the Vue client and does not set it.
+> ℹ️ **`docker-compose.yml` runs both clients side by side.** A server serves exactly one client: the Vue build by default, or the React client when `REACT_CLIENT_PATH` is set. So compose runs **two servers on the same media**: `audiobookshelf` (Vue, port 13378, `./config` and `./metadata`, so an existing instance keeps its data) and `audiobookshelf-react` (React, port 13379, `./config-react` and `./metadata-react`, media mounted **read-only**). Their databases are separate on purpose, since two servers writing one SQLite database can corrupt it, so users, libraries, progress and edits are not shared, and each scans the media itself. Details under _Docker Compose builds locally_ below.
+
+Dependabot still watches `client/`, because the `audiobookshelf` service builds the Vue client and its dependency security updates apply to what runs.
 
 ---
 
@@ -199,6 +201,10 @@ Upstream has Prettier (formatting) but no ESLint (correctness). This fork adds b
 
 Configs keep high-value bug rules as **errors** and downgrade pre-existing stylistic noise to **warnings** (162 server + 84 client) so the gate is meaningful without a full-codebase rewrite.
 
+> ℹ️ **Server linting now belongs to upstream.** Upstream adopted ESLint 10 with a flat config (`eslint.config.mjs`) in 2.37.1. ESLint 10 no longer reads `.eslintrc.js`, so the fork's server config was removed in the sync (PR #23) along with `eslint-plugin-promise`. Upstream's rules are narrower but all errors: `no-undef`, `no-redeclare`, `no-dupe-keys`, `no-dupe-class-members`, `no-global-assign`. `no-redeclare` and `no-dupe-class-members` were only warnings in the fork's config. Lost: `no-unreachable`, `no-fallthrough`, `no-cond-assign`, `no-const-assign` and the promise rules; adding them back to `eslint.config.mjs` is possible but would likely conflict on later syncs. Upstream's `unit-tests.yml` also runs lint now, so the fork's **Lint Server** job duplicates it; **Lint Client** still covers code nothing else does.
+>
+> The client stays on ESLint 8 and its `.eslintrc.js`. Its `lint` scripts set `ESLINT_USE_FLAT_CONFIG=false`, because ESLint 8.57 otherwise finds the root `eslint.config.mjs`, switches to flat-config mode and rejects the `--ext` flag — which is what turned Lint Client red on the sync PR.
+
 ### Vue component tests run in Electron (PR #30 — `63bb93b`)
 
 The **Run Component Tests** job crashed as its second spec started, with `* is not a valid URL` from Cypress's own server code, before any assertion failed. It reproduced on unchanged `master`. The cause was the runner image moving to `ubuntu-26.04` with **Chrome 158**, which the pinned **Cypress 13.7.3** cannot drive. The job last passed on 2026-10-13 and did not run again until PR #29, the first `client/` change since.
@@ -220,7 +226,15 @@ Upstream syncs may conflict on these `uses:` lines if upstream bumps them differ
 
 ### Docker Compose builds locally (PR #3 — `7d1a62b`)
 
-- `docker-compose.yml` — service now builds from this repo's `Dockerfile` (`build: context: .`, tagged `audiobookshelf:local`) instead of pulling `ghcr.io/advplyr/audiobookshelf:latest`, so the running container reflects this fork's code. **Rebuild with `docker compose up -d --build` after merging any change.**
+- `docker-compose.yml` — originally built from this repo's `Dockerfile` instead of pulling `ghcr.io/advplyr/audiobookshelf:latest`, so the running container reflects this fork's code. It now defines **two services, one per client**, so the two can be compared on the same media (PR #24):
+  - `audiobookshelf` — server + **Vue** client from this repo's `Dockerfile` (`audiobookshelf:local`), port **13378**, `./config` and `./metadata`. Same service name and folders as before, so an existing instance carries on with its data.
+  - `audiobookshelf-react` — server + **React** client from the React repo's `Dockerfile` (`audiobookshelf-react:local`), port **13379**, `./config-react` and `./metadata-react`. Uses two named build contexts: `abs-client` (the React fork, fetched from GitHub at build time) and `abs-server` (this repo). Needs Docker Compose 2.17+ for `additional_contexts`.
+  - The React instance mounts `./audiobooks` and `./podcasts` **read-only**, so the two servers never write the same files. Anything that writes into the media fails there: organize into folders, uploads, podcast episode downloads, embed metadata, and covers or metadata saved next to the book. Keep "Store covers with item" and "Store metadata with item" **off** on the React instance (the default); make media changes on the Vue instance and rescan on the React one.
+  - `docker compose up -d --build` starts both; name a service to start one. **Rebuild after merging a change to either repo.**
+- `.dockerignore` and `.gitignore` — also exclude `/config-react` and `/metadata-react`, so the React instance's database and cache are never sent to Docker or committed.
+- `.dockerignore` — now also excludes `/podcasts` and `**/node_modules`. This repo is a build context, and compose mounts `./podcasts` from the same directory, so every build was sending podcast files to Docker; the root-only `node_modules` pattern also let `client/node_modules` through.
+
+Verified in the environment the change was written in: the compose file passes `docker compose config` with both services; `docker buildx build --check` fetches the React repo from its GitHub URL and parses its Dockerfile without warnings; and the Dockerfile's server compile stage builds against this repo (`npm ci` plus `build:server`), with the fork's models, providers and scanner exclusion present in the compiled output. Not verified there, because the egress proxy blocks the hosts involved: the Alpine package step (`dl-cdn.alpinelinux.org`) and the React dependency install (`foliate-js` from `codeload.github.com`). **The first full build happens on your machine.**
 
 ### Dependency security fixes + Dependabot (PR #10 — `7a532f0`)
 
@@ -252,7 +266,7 @@ Applied after the v2.36.0 sync, which had raised runtime criticals from 1 to 3.
 ### Found by ESLint (PR #6 — `78d9a22`)
 
 - `server/utils/scandir.js` — `series`, `author`, `pattern` assigned without `var` → implicit globals.
-- `server/scanner/LibraryScanner.js` — **duplicate `path` key** in two Sequelize `where` clauses silently dropped the `Op.not` condition, so child-item lookups also matched the item itself.
+- `server/scanner/LibraryScanner.js` — **duplicate `path` key** in two Sequelize `where` clauses silently dropped the `Op.not` condition, so child-item lookups also matched the item itself. _Superseded in 2.37.1:_ upstream fixed the same bug with `startsWith: path + '/'`, which also stops sibling folders sharing a prefix from matching, so the sync took upstream's version.
 - `server/managers/BackupManager.js` — error handler logged an undefined `path` (module imports `Path`).
 - `server/managers/BinaryManager.js` — `binaryPath` declared inside `try`, referenced in `catch`.
 - `server/controllers/MiscController.js` — lexical declaration in a `case` without a block; nested function declaration.
@@ -281,16 +295,15 @@ No fork branches are currently unmerged — everything in sections 1–3 is on `
 
 ### Known deferred items
 
-- **Major dependency bumps.** After PR #10 the remaining **13 advisories all require breaking majors**, so there is no safe fruit left to pick: `axios` → 1.x, `nodemailer` → 9.x, and the `sqlite3` → 6.x native-module cluster (`sqlite3`, `tar`, `node-gyp`, `make-fetch-happen`, `cacache`). The last remaining **critical (`tar`)** is inside that cluster, so only the `sqlite3` bump can clear it. `sqlite3` is a compiled native module on the database path — verify the DB opens and migrations run, not just that the unit tests pass.
-- **`LibraryItem.hasAudioTracks`** is defined as _both_ a getter and a method; the method wins, so property-style call sites (`libraryItem.hasAudioTracks`) get a truthy function reference instead of a boolean and those guards never fire. Left as an ESLint warning pending a focused fix.
+- **Major dependency bumps.** After the 2.37.1 sync (which re-applied PR #10's non-breaking fixes on top of upstream's lockfile) **11 production advisories remain, all requiring breaking majors**: `axios` → 1.x, `nodemailer` → 10.x, and the `sqlite3` → 6.x native-module cluster (`sqlite3`, `tar`, `node-gyp`, `make-fetch-happen`, `cacache`). The one remaining **critical (`tar`)** is inside that cluster, so only the `sqlite3` bump can clear it. `sqlite3` is a compiled native module on the database path — verify the DB opens and migrations run, not just that the unit tests pass.
 
 ---
 
 ## 5. Upstream direction to watch
 
-As of v2.36.0 upstream's readme states:
+As of v2.37.1 upstream's readme states:
 
-> Frontend pull requests are not being reviewed or merged for the existing Vue frontend. The frontend is currently being rewritten and migrated to **React**.
+> Frontend pull requests are not being reviewed or merged for the existing Vue frontend. The frontend is currently being rewritten and migrated to **React** and should be available soon.
 
 The rewrite is real and well advanced, but it lives in a **separate repository**, not in this one:
 
