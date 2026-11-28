@@ -28,6 +28,11 @@ export default class PlayerHandler {
     // scrubbing does not produce a request per tick.
     this.playbackEventBuffer = []
     this.playbackEventFlushTimer = null
+    // Events from a flush that failed once already; a second failure drops them
+    this.retriedPlaybackEvents = new Set()
+
+    this.onPageHide = this.onPageHide.bind(this)
+    this.onVisibilityChange = this.onVisibilityChange.bind(this)
   }
 
   get isCasting() {
@@ -273,6 +278,7 @@ export default class PlayerHandler {
     this.stopPlayInterval()
     this.stopPlaybackEventFlushTimer()
     this.playbackEventBuffer = []
+    this.retriedPlaybackEvents.clear()
   }
 
   resetStream(startTime, streamId) {
@@ -356,13 +362,50 @@ export default class PlayerHandler {
   flushPlaybackEvents() {
     if (!this.currentSessionId || !this.playbackEventBuffer.length) return
 
+    const sessionId = this.currentSessionId
     const events = this.playbackEventBuffer
     this.playbackEventBuffer = []
 
-    return this.ctx.$axios.$post(`/api/session/${this.currentSessionId}/events`, { events }, { timeout: 9000, progress: false }).catch((error) => {
-      // The log is non-critical: never interrupt playback over it
-      console.error('Failed to send playback events', error)
-    })
+    return this.ctx.$axios
+      .$post(`/api/session/${sessionId}/events`, { events }, { timeout: 9000, progress: false })
+      .then(() => {
+        events.forEach((event) => this.retriedPlaybackEvents.delete(event))
+      })
+      .catch((error) => {
+        // The log is non-critical: never interrupt playback over it. One blip
+        // (a dropped connection, a server restart) used to lose the whole
+        // batch, so events not yet retried go back ahead of anything queued
+        // since, for one more try. A batch from a session that has since
+        // closed is dropped rather than sent to the next one.
+        const again = sessionId === this.currentSessionId ? events.filter((event) => !this.retriedPlaybackEvents.has(event)) : []
+        events.forEach((event) => this.retriedPlaybackEvents.delete(event))
+        again.forEach((event) => this.retriedPlaybackEvents.add(event))
+        this.playbackEventBuffer = [...again, ...this.playbackEventBuffer].slice(-100)
+        console.error(`Failed to send playback events (${again.length ? 'will retry once' : 'dropped'})`, error)
+      })
+  }
+
+  /**
+   * Up to 15 seconds of events sat in the buffer when the tab was closed or
+   * put in the background, and were lost. Send them as the page goes away;
+   * best effort, since the browser may not let the request finish.
+   */
+  addPageHideListeners() {
+    document.addEventListener('visibilitychange', this.onVisibilityChange)
+    window.addEventListener('pagehide', this.onPageHide)
+  }
+
+  removePageHideListeners() {
+    document.removeEventListener('visibilitychange', this.onVisibilityChange)
+    window.removeEventListener('pagehide', this.onPageHide)
+  }
+
+  onVisibilityChange() {
+    if (document.visibilityState === 'hidden') this.flushPlaybackEvents()
+  }
+
+  onPageHide() {
+    this.flushPlaybackEvents()
   }
 
   startPlaybackEventFlushTimer() {

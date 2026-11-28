@@ -33,9 +33,11 @@
       </div>
     </div>
 
-    <!-- Books in this series that are not in the library. Rendered inside the
-         bookshelf's own scroll container, after the shelves, so it does not
-         interfere with the virtualized grid above it. -->
+    <!-- The series' reading order (shown when anthology stories are placed in
+         it) and books in this series that are not in the library. Rendered
+         inside the bookshelf's own scroll container, after the shelves, so
+         they do not interfere with the virtualized grid above them. -->
+    <widgets-series-reading-order v-if="initialized && page === 'series-books'" :series-id="seriesId" />
     <widgets-series-placeholders v-if="initialized && page === 'series-books'" :series-id="seriesId" />
 
     <widgets-cover-size-widget class="fixed right-4 z-50" :style="{ bottom: streamLibraryItem ? '181px' : '16px' }" />
