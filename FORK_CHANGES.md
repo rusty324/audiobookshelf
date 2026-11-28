@@ -29,19 +29,16 @@ The script works entirely from local history — no network access to upstream i
 
 ---
 
-## Client policy: React only (from 2026-10-13)
+## Client policy: both clients (freeze lifted 2026-11-28)
 
-**The Vue client (`client/`) is frozen.** New fork features are built for the server (this repo) and the React client (`rusty324/audiobookshelf-client-react`) only. Upstream is moving to React and no longer reviews or merges Vue frontend changes, so parity work on a second UI is no longer worth its cost.
+**Fork features are built for both the Vue client (`client/`) and the React client (`rusty324/audiobookshelf-client-react`).** The Vue client was frozen from 2026-10-13 (PR #22) and unfrozen on 2026-11-28 at the owner's request, with the features added to React during the freeze ported back:
 
-What this does and does not mean:
+- **Anthology stories** — see the entry below.
+- **Listening log reliability** (React PR #9) — a failed flush is retried once instead of losing the batch, and buffered events are sent when the tab is hidden or closed.
 
-- **This repository is not deprecated.** It is also the server, and the React client is only a frontend that talks to it. Every fork feature with server logic lives here, so server changes keep landing here.
-- **Existing Vue-side fork features stay.** Series reorder, auto-rewind, the listening log, JSON export, organize into folders and series placeholders all keep working in the Vue client. They are no longer maintained there: if an upstream sync breaks one, it is fixed only if the fix is trivial.
-- **Upstream syncs still bring in Vue client changes.** Nothing is deleted from `client/`, so the Vue UI remains available as a fallback.
+Upstream is moving to React and no longer reviews Vue frontend changes, so Vue-side fork work is maintained here only. This repository is also the server, and every fork feature with server logic lives here regardless of client.
 
-> ⚠️ **The deployed instance still serves the Vue UI.** The server serves exactly one client: the Vue build by default, or the React client when `REACT_CLIENT_PATH` is set. `docker-compose.yml` builds the Vue client and does not set it, so React-only features are **not visible** until the deployment switches. The React repo's own `Dockerfile` builds a combined server + React image, but it compiles the server with a `build:server` step and `tsconfig.server.json` that this fork's server did not have when this was written (at 2.36.0). The server has since gained both in the 2.37.1 sync, so that build is worth retrying.
-
-Dependabot keeps watching `client/` while the Vue UI is the one deployed, since its dependency security updates still apply to what is running.
+> **Which client the deployed instance shows:** the server serves exactly one client, the Vue build by default or the React client when `REACT_CLIENT_PATH` is set. `docker-compose.yml` builds the Vue client and does not set it.
 
 ---
 
@@ -84,7 +81,7 @@ The mobile apps are separate codebases that will never emit client events, so cl
 - `server/managers/PlaybackSessionManager.js` — records play/pause at session start/close, **best effort**: a logging failure is swallowed rather than interfering with playback.
 - `POST /api/session/:id/events` — bounded batch ingest. Event types checked against an allowlist, times clamped to the item duration, and **jump types re-derived server-side rather than trusted**.
 - `GET /api/me/item/:libraryItemId/playback-events` — paginated, behind the same access check as the sibling sessions endpoint.
-- `client/players/PlayerHandler.js` — buffers events and flushes on a timer, on pause and on close, so scrubbing costs one request rather than one per tick. Play/pause are emitted only on a **real state transition**, so intermediate states do not fill the log.
+- `client/players/PlayerHandler.js` — buffers events and flushes on a timer, on pause and on close, so scrubbing costs one request rather than one per tick. Play/pause are emitted only on a **real state transition**, so intermediate states do not fill the log. A failed flush is **retried once** (events go back ahead of anything queued since; a batch from a session that has since closed is dropped rather than sent to the next one), and buffered events are flushed on `pagehide` / when the tab is hidden, best effort.
 - `client/components/widgets/ListeningLog.vue` — collapsed by default, grouped by day.
 
 **No migration.** Migrations here are semver-gated against the server version, and this fork stays on upstream's version so the update check keeps working — a new migration would never run. `Database.buildModels()` ends in `sequelize.sync()`, which creates tables that do not exist, and this is a new table. _Altering_ it later would still require a migration.
@@ -164,7 +161,7 @@ Sequence handling is deliberate: sequences are free text in Audiobookshelf, so c
 
 ### Anthology stories (PR #26 — `73f3cd7`; React PR #8 — `cff321d`)
 
-Lets a book that collects several stories place each story at its own position in a series, e.g. _Tales From The Folly_ with one story at Rivers of London **2.5** and another at **4.5**. React client only, per the client policy above.
+Lets a book that collects several stories place each story at its own position in a series, e.g. _Tales From The Folly_ with one story at Rivers of London **2.5** and another at **4.5**. Built in React first, during the Vue freeze, then ported to Vue when the freeze was lifted.
 
 **Why a separate table.** A book's series entry (`bookSeries`) is matched by series name and holds one sequence per series (`Book.updateSeriesFromRequest`), so a book cannot sit at both 2.5 and 4.5 in one series through the normal series field. Stories live in a new `anthologyStories` table instead, each a **time range** of the book with a title, an optional series and a sequence. Time ranges rather than chapter ids, so stories survive chapter edits; the editor picks chapters and maps them to times. As with placeholders, a new table works here where a new column would not. A book is an anthology exactly when it has stories, so there is no separate flag to keep in step.
 
@@ -174,6 +171,7 @@ Lets a book that collects several stories place each story at its own position i
 - **Interplay with placeholders:** a story at a sequence fills that slot, so a "2.5" placeholder resolves once a story is placed there, and a new placeholder at a story's slot is refused.
 - **Empty-series cleanup now counts stories.** Startup cleanup (`Database.cleanDatabase`) and `checkRemoveEmptySeries` delete any series with no books; both now keep a series that holds stories, or a story-only series would be deleted and its stories would lose their positions. Saving stories removes a series the old stories used if nothing references it any more.
 - React: a **Stories** section in the edit modal beside Chapters ("This book is an anthology", then a row per story with first/last chapter, series and sequence); a **Stories** table on the item page with play-from-here; a **Reading order** list on the series page, shown only when the series has stories.
+- Vue: the editor sits **inside the edit modal's Chapters tab** (`client/components/widgets/AnthologyStoriesEditor.vue`) rather than in a tab of its own, because the modal's fixed-width tab row has no room for a seventh tab for books, and stories are chapter ranges anyway. The book page has a **Stories** table (`client/components/tables/AnthologyStoriesTable.vue`) whose "Edit stories" opens the modal on that tab, and the series page shows **Reading order** (`client/components/widgets/SeriesReadingOrder.vue`) above the placeholder panel. The panels reload on `anthology-stories-updated` / `series-placeholders-updated` event-bus events. Opening the edit modal directly on Chapters used to fall back to Details, because the tab check ran before the full item was fetched and so did not know the media type; `EditModal.vue` now falls back to the selected item for that check.
 
 Verified with unit tests, an HTTP-level harness against a scratch database, and a Playwright run of the real UI against a server with generated audiobooks (6-chapter anthology, books 1/2/3/5, a #4 placeholder): the reading order came out `1, 2, 2.5 (story), 3, 4 (placeholder), 4.5 (story), 5`.
 
@@ -361,7 +359,7 @@ PASS  series reorder (3, middle swap)
 | **Listening log**              | ✅ **Ported** — React PR #3 (`5dddbd3`), log UI **and** player event emission                                                       |
 | **JSON library export**        | ✅ **Ported** — React PR #4 (`4534650`)                                                                                             |
 | **Series placeholders**        | ✅ **Ported** — React PR #6 (`8ccd4254`)                                                                                            |
-| **Anthology stories**          | ✅ **Built React-first** — React PR #8 (`cff321d`); no Vue UI, per the client policy                                                |
+| **Anthology stories**          | ✅ **Built React-first** — React PR #8 (`cff321d`), then ported back to Vue                                                         |
 | **Organize into folders** (UI) | ⚠️ Not ported. Depends on this fork's server-only `POST /api/items/:id/organize`, so it is useful only against this server.         |
 | Four one-line Vue bug fixes    | No action needed — they fix Vue code the rewrite does not carry over.                                                               |
 | `client/.eslintrc.js`          | Obsolete; the React repo has its own `eslint.config.js`.                                                                            |

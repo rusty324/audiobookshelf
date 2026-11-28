@@ -143,7 +143,9 @@ export default {
       return this.selectedLibraryItem.id
     },
     media() {
-      return this.libraryItem?.media || {}
+      // Fall back to the selected item until the full one is fetched, so the
+      // tab check on open (e.g. opening on Chapters) knows the media type
+      return (this.libraryItem || this.selectedLibraryItem)?.media || {}
     },
     mediaMetadata() {
       return this.media.metadata || {}
@@ -174,7 +176,7 @@ export default {
       return this.media.ebookFile && !this.media.tracks?.length
     },
     mediaType() {
-      return this.libraryItem?.mediaType || null
+      return (this.libraryItem || this.selectedLibraryItem)?.mediaType || null
     },
     title() {
       return this.mediaMetadata.title || 'No Title'
