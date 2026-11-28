@@ -1,24 +1,27 @@
 ### EXAMPLE DOCKER COMPOSE ###
+# Two instances of this fork, side by side on the same media, so the Vue and
+# React clients can be compared:
+#
+#   Vue client    http://localhost:13378   service: audiobookshelf
+#   React client  http://localhost:13379   service: audiobookshelf-react
+#
+#   docker compose up -d --build                         # both
+#   docker compose up -d --build audiobookshelf          # Vue only
+#   docker compose up -d --build audiobookshelf-react    # React only
+#
+# A server serves exactly one client, so these are two separate servers. Each
+# has its OWN config (database) and metadata: users, libraries, listening
+# progress, bookmarks and edits are not shared between them, and each scans
+# the media itself. Never point both at the same config directory: two
+# servers writing one SQLite database at once can corrupt it.
 services:
   audiobookshelf:
-    # Builds this fork's server together with this fork's React client, using
-    # the React repo's own Dockerfile. The React side is fetched from GitHub at
-    # build time, so only this repository needs to be on disk. Each rebuild
-    # picks up whatever is on the React fork's master branch.
-    #
-    #   docker compose up -d --build
-    #
-    # Needs Docker Compose 2.17+ (for additional_contexts) and network access
-    # to GitHub during the build. To run the Vue client instead, use
-    # docker-compose.vue.yml.
+    # Vue client: this fork's server and Vue client, built from this
+    # repository's own Dockerfile. Uses ./config and ./metadata, so an existing
+    # instance keeps its data.
     build:
-      context: https://github.com/rusty324/audiobookshelf-client-react.git#master
-      dockerfile: Dockerfile
-      additional_contexts:
-        # Names the Dockerfile expects: the React client, and this server
-        abs-client: https://github.com/rusty324/audiobookshelf-client-react.git#master
-        abs-server: .
-    image: audiobookshelf-react:local
+      context: .
+    image: audiobookshelf:local
     # ABS runs on port 13378 by default. If you want to change
     # the port, only change the external port, not the internal port
     ports:
@@ -41,4 +44,37 @@ services:
     # You can use the following user directive to run the ABS
     # docker container as a specific user. You will need to change
     # the UID and GID to the correct values for your user.
+    # user: 1000:1000
+
+  audiobookshelf-react:
+    # React client: this fork's server together with this fork's React client,
+    # built from the React repo's own Dockerfile. The React side is fetched
+    # from GitHub at build time, so only this repository needs to be on disk;
+    # each rebuild picks up whatever is on the React fork's master branch.
+    # Needs Docker Compose 2.17+ (for additional_contexts) and network access
+    # to GitHub during the build.
+    build:
+      context: https://github.com/rusty324/audiobookshelf-client-react.git#master
+      dockerfile: Dockerfile
+      additional_contexts:
+        # Names the Dockerfile expects: the React client, and this server
+        abs-client: https://github.com/rusty324/audiobookshelf-client-react.git#master
+        abs-server: .
+    image: audiobookshelf-react:local
+    ports:
+      - 13379:80
+    volumes:
+      # The same media as the Vue instance, mounted READ-ONLY, so the two
+      # servers never write the same files. Anything here that writes into
+      # the media folders fails on this instance: organize into folders,
+      # covers or metadata saved next to the book, uploads, podcast episode
+      # downloads, and "embed metadata". Make those changes on the Vue
+      # instance (port 13378), then rescan here to pick them up.
+      - ./audiobooks:/audiobooks:ro
+      - ./podcasts:/podcasts:ro
+      # Separate from the Vue instance's: this server's own database and
+      # its covers, cache and logs
+      - ./metadata-react:/metadata
+      - ./config-react:/config
+    restart: unless-stopped
     # user: 1000:1000

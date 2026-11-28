@@ -4,10 +4,12 @@ npm-debug.log
 .git
 .gitignore
 /config
+/config-react
 /audiobooks
 /audiobooks2
 /media/
 /metadata
+/metadata-react
 dev.js
 test/
 /client/.nuxt/
