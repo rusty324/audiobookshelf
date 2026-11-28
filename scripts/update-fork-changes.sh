@@ -30,13 +30,14 @@ grep -qF "$START_MARKER" "$DOC" || die "missing $START_MARKER in $DOC"
 grep -qF "$END_MARKER" "$DOC" || die "missing $END_MARKER in $DOC"
 git rev-parse --verify --quiet "$BRANCH" >/dev/null || die "branch '$BRANCH' not found (try: git fetch origin)"
 
-# Locate the sync merge. Matches only GitHub "Sync fork" merges
-# ("Merge branch 'advplyr:master' into master"), NOT upstream's own PR merges
+# Locate the sync merge. Matches GitHub "Sync fork" merges
+# ("Merge branch 'advplyr:master' into master") and merges of an upstream
+# release tag ("Merge tag 'v2.38.0' into ..."), NOT upstream's own PR merges
 # ("Merge pull request #123 from advplyr/some-branch"), which also contain "advplyr".
 SYNC="${1:-}"
 if [ -z "$SYNC" ]; then
   SYNC="$(git log --merges --format='%H %s' "$BRANCH" |
-    grep -E "Merge branch 'advplyr:[^']+' into " |
+    grep -E "Merge (branch 'advplyr:[^']+'|tag 'v[0-9][0-9.]*') into " |
     head -1 | cut -d' ' -f1 || true)"
   [ -n "$SYNC" ] || die "no fork-sync merge found on $BRANCH; pass one explicitly"
 fi
