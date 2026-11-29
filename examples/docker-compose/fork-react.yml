@@ -1,0 +1,47 @@
+### EXAMPLE: THIS FORK WITH THE REACT CLIENT ###
+# Runs on its own, from the repository (paths below are relative to this file):
+#
+#   docker compose -f examples/docker-compose/fork-react.yml up -d --build
+#
+# http://localhost:13381
+#
+# The same instance as the fork-react service in the repository's
+# docker-compose.yml, with the same data folder, so run one or the other,
+# not both (they would clash on the port and share a database).
+#
+# Before the first start, seed it with a copy of the official instance's
+# users, libraries and progress:
+#
+#   scripts/seed-fork-instances.sh <official-config> <official-metadata>
+#
+# Media is mounted READ-ONLY: only the official instance writes to it.
+# Organize, uploads, podcast downloads, embed metadata and covers or metadata
+# stored with the item fail here by design.
+name: abs-fork-react
+services:
+  fork-react:
+    # This fork's server together with this fork's React client, built from
+    # the React repo's own Dockerfile. The React side is fetched from GitHub
+    # at build time (each rebuild takes the React fork's current master); the
+    # server side is this repository. Needs Docker Compose 2.17+ for
+    # additional_contexts, and GitHub access during the build.
+    build:
+      context: https://github.com/rusty324/audiobookshelf-client-react.git#master
+      dockerfile: Dockerfile
+      additional_contexts:
+        abs-client: https://github.com/rusty324/audiobookshelf-client-react.git#master
+        abs-server: ../..
+    image: audiobookshelf-fork-react:local
+    ports:
+      - 13381:80
+    volumes:
+      # Container path must match the official instance's (/audiobooks):
+      # the copied database stores it.
+      - /mnt/media/audiobooks:/audiobooks:ro
+      # - /mnt/media/podcasts:/podcasts:ro
+      # Its own copy of the data. Never point this at the official config
+      # folder: two servers writing one SQLite database can corrupt it.
+      - ../../fork-data/react/config:/config
+      - ../../fork-data/react/metadata:/metadata
+    restart: unless-stopped
+    # user: 1000:1000

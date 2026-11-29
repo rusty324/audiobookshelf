@@ -26,3 +26,5 @@ sw.*
 .idea/*
 tailwind.compiled.css
 tailwind.config.js
+/examples/docker-compose/config/
+/examples/docker-compose/metadata/

@@ -1,0 +1,33 @@
+### EXAMPLE: OFFICIAL AUDIOBOOKSHELF ###
+# The upstream release, for comparison with this fork. This is a template:
+# copy it into its own folder (for example ~/audiobookshelf-official/
+# docker-compose.yml) and run it from there:
+#
+#   docker compose up -d
+#
+# http://localhost:13378
+#
+# The image is pinned to the release the fork is synced to (2.38.0), so the
+# comparison is version for version. `latest` follows every new release, but
+# the fork can only open a copy of this instance's database while the fork is
+# on the same version or newer. Update this pin when the fork syncs.
+#
+# This is the only instance that writes to the media. The fork instances mount
+# it read-only and start from a copy of this instance's data (see
+# scripts/seed-fork-instances.sh, run with this instance stopped).
+name: abs-official
+services:
+  audiobookshelf:
+    image: ghcr.io/advplyr/audiobookshelf:2.38.0
+    ports:
+      - 13378:80
+    volumes:
+      # The fork instances must mount the audiobooks at the same path inside
+      # the container (/audiobooks here): libraries store that path.
+      - /mnt/media/audiobooks:/audiobooks
+      # - /mnt/media/podcasts:/podcasts
+      # These two folders are what scripts/seed-fork-instances.sh copies from
+      - ./config:/config
+      - ./metadata:/metadata
+    restart: unless-stopped
+    # user: 1000:1000
