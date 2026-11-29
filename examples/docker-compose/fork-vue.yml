@@ -1,0 +1,39 @@
+### EXAMPLE: THIS FORK WITH THE VUE CLIENT ###
+# Runs on its own, from the repository (paths below are relative to this file):
+#
+#   docker compose -f examples/docker-compose/fork-vue.yml up -d --build
+#
+# http://localhost:13380
+#
+# The same instance as the fork-vue service in the repository's
+# docker-compose.yml, with the same data folder, so run one or the other,
+# not both (they would clash on the port and share a database).
+#
+# Before the first start, seed it with a copy of the official instance's
+# users, libraries and progress:
+#
+#   scripts/seed-fork-instances.sh <official-config> <official-metadata>
+#
+# Media is mounted READ-ONLY: only the official instance writes to it.
+# Organize, uploads, podcast downloads, embed metadata and covers or metadata
+# stored with the item fail here by design.
+name: abs-fork-vue
+services:
+  fork-vue:
+    # This fork's server and Vue client, from the repository's Dockerfile
+    build:
+      context: ../..
+    image: audiobookshelf-fork-vue:local
+    ports:
+      - 13380:80
+    volumes:
+      # Container path must match the official instance's (/audiobooks):
+      # the copied database stores it.
+      - /mnt/media/audiobooks:/audiobooks:ro
+      # - /mnt/media/podcasts:/podcasts:ro
+      # Its own copy of the data. Never point this at the official config
+      # folder: two servers writing one SQLite database can corrupt it.
+      - ../../fork-data/vue/config:/config
+      - ../../fork-data/vue/metadata:/metadata
+    restart: unless-stopped
+    # user: 1000:1000

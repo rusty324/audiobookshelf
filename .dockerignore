@@ -17,3 +17,5 @@ test/
 /deploy/
 /podcasts
 **/node_modules
+/examples/docker-compose/config
+/examples/docker-compose/metadata
