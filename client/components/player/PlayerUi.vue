@@ -30,6 +30,12 @@
           </button>
         </ui-tooltip>
 
+        <ui-tooltip v-if="showSetChapterStart && chapters.length > 1" direction="top" :text="$strings.LabelSetChapterStart">
+          <button :aria-label="$strings.LabelSetChapterStart" class="text-gray-300 hover:text-white mx-1 lg:mx-2" @mousedown.prevent @mouseup.prevent @click.stop="setChapterStart">
+            <span class="material-symbols text-2xl">more_time</span>
+          </button>
+        </ui-tooltip>
+
         <ui-tooltip v-if="playerQueueItems.length" direction="top" :text="$strings.LabelViewQueue">
           <button :aria-label="$strings.LabelViewQueue" class="outline-hidden text-gray-300 mx-1 lg:mx-2 hover:text-white" @mousedown.prevent @mouseup.prevent @click.stop="$emit('showPlayerQueueItems')">
             <span class="material-symbols text-2.5xl sm:text-3xl">playlist_play</span>
@@ -89,7 +95,9 @@ export default {
     isPodcast: Boolean,
     hideBookmarks: Boolean,
     hideSleepTimer: Boolean,
-    hasNextItemInQueue: Boolean
+    hasNextItemInQueue: Boolean,
+    /** Show the button that moves a chapter's start to the current time */
+    showSetChapterStart: Boolean
   },
   data() {
     return {
@@ -313,6 +321,11 @@ export default {
     },
     setBufferTime(bufferTime) {
       if (this.$refs.trackbar) this.$refs.trackbar.setBufferTime(bufferTime)
+    },
+    setChapterStart() {
+      // The time when the button is pressed, not when a chapter is picked:
+      // playback keeps going while the picker is open
+      this.$emit('setChapterStart', this.currentTime)
     },
     showChapters() {
       if (!this.chapters.length) return
