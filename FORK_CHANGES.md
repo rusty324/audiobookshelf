@@ -199,7 +199,7 @@ Verified with 12 unit tests, the endpoint against a running server (shift, undo 
 
 **Known limitation:** anthology stories are stored as time ranges, so they do not move with the chapters. A story whose bounds no longer fall on chapter boundaries shows "Custom" times in the story editor until it is re-picked.
 
-### Back button in the Home Screen app (Vue and React)
+### Back button in the Home Screen app (PR #38 — `949f66b`; React PR #14 — `dfbb306`)
 
 Added to an iPhone or iPad Home Screen from Safari, the site opens full screen with no Safari toolbar, so there is no back button and no swipe-back. The app bar now shows a back arrow (left of the menu and logo) in that mode only, and only when there is a page to go back to; it calls `history.back()`.
 
@@ -209,6 +209,20 @@ Added to an iPhone or iPad Home Screen from Safari, the site opens full screen w
 - React: `src/hooks/useStandaloneBack.ts`, used in `src/app/(main)/AppBar.tsx`. Listeners are notified in a microtask because Next's router calls `pushState` from an insertion effect.
 
 Verified in both clients with an emulated iPhone 13 in Home Screen mode: hidden on the first page, shown after opening a book, back returned to the library and hid it again. It stayed hidden in iPhone Safari and on desktop.
+### M4B encoder checks its output (PR #39; React PR #15 — `8f65124`)
+
+The M4B encoder now checks the m4b before it replaces the original audio files. Before, it moved the originals into the item cache as soon as ffmpeg exited without an error. ffmpeg can do that and still write a file far shorter than the book. When the track lengths ABS gives its concat demuxer are shorter than the real audio (for example, files replaced without a rescan), ffmpeg squeezes the extra audio together with only "Non-monotonic DTS" warnings. In testing, 6 minutes of MP3s came out as a 2:40 m4b.
+
+- `server/utils/m4bVerification.js` runs after the metadata embed and before the originals are touched. It checks that:
+  - **ffprobe can open the file.** A truncated file (no `moov` atom) fails here.
+  - **Every audio packet decodes cleanly.** It runs `ffmpeg -v error -stats -f null`, and any decoding error fails the check. This also measures how long the file really plays.
+  - **The length matches the audio files**, within 1% or 10 seconds, whichever is larger. If it doesn't match ABS's stored length, the input files are decoded and measured before the m4b is failed, so stale track lengths in the library cannot fail a good encode.
+  - **The chapter count matches** the chapters that were written.
+- On failure the task fails with the reason (for example, "the m4b plays for 00:02:40, but the audio files are 00:06:00 long"). The m4b is deleted and the original files are not changed. The log also reports how many timestamp warnings ffmpeg printed while merging (`mergeAudioFiles` now returns its stderr) and suggests a rescan.
+- Progress: encode 85%, metadata 3%, check 12%. Decoding runs at roughly 250–300× real time, so a 13-hour book adds about 3 minutes. Cancel also stops the check.
+- New strings `MessageTaskM4bVerify*` in `client/strings/en-us.json` and the React `src/locales/en-us.json`. Both encoder pages already show the task's error text.
+
+Verified with 10 tests, 6 of which run real ffmpeg on generated files and are skipped when ffmpeg is missing. They cover a good file, a short file, stale library lengths, missing chapters, damaged audio and a truncated file. A full encode through the API was also run: a normal book encoded and passed. A book whose MP3s were replaced without a rescan failed the check, and its original files stayed in place.
 
 ### EPUB ↔ audiobook sync CLI (PRs #7, #8 — `77ca2e3`, `3b9711d`)
 

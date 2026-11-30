@@ -442,7 +442,7 @@ module.exports.getFFMetadataObject = getFFMetadataObject
  * @param {import('../managers/AbMergeManager').AbMergeEncodeOptions} encodingOptions - The options for encoding the audio.
  * @param {Function} [progressCB=null] - The callback function to track the progress of the merge.
  * @param {import('../libs/fluentFfmpeg/index').FfmpegCommand} [ffmpeg=Ffmpeg()] - The FFmpeg instance to use for merging.
- * @returns {Promise<void>} A promise that resolves when the audio files are merged successfully.
+ * @returns {Promise<string>} Resolves with ffmpeg's stderr when the audio files are merged successfully.
  */
 async function mergeAudioFiles(audioTracks, duration, itemCachePath, outputFilePath, encodingOptions, progressCB = null, ffmpeg = Ffmpeg()) {
   const audioBitrate = encodingOptions.bitrate || '128k'
@@ -500,7 +500,8 @@ async function mergeAudioFiles(audioTracks, duration, itemCachePath, outputFileP
         Logger.debug('[ffmpegHelpers] ffmpeg stdout:', stdout)
         Logger.debug('[ffmpegHelpers] ffmpeg stderr:', stderr)
         Logger.debug(`[ffmpegHelpers] Audio Files Merged Successfully`)
-        resolve()
+        // Warnings in stderr help explain a merged file that fails verification
+        resolve(stderr)
       })
       .on('error', async (err, stdout, stderr) => {
         if (concatFilePath) await fs.remove(concatFilePath)
