@@ -8,6 +8,7 @@ const Ffmpeg = require('../libs/fluentFfmpeg')
 const SocketAuthority = require('../SocketAuthority')
 const { isWritable, copyToExisting } = require('../utils/fileUtils')
 const TrackProgressMonitor = require('../objects/TrackProgressMonitor')
+const { verifyMergedFile } = require('../utils/m4bVerification')
 
 /**
  * @typedef AbMergeEncodeOptions
@@ -137,8 +138,11 @@ class AbMergeManager {
       task
     })
 
-    const encodeFraction = 0.95
-    const embedFraction = 1 - encodeFraction
+    // The verify step decodes the whole m4b, which is much faster than encoding it
+    const encodeFraction = 0.85
+    const embedFraction = 0.03
+    const verifyFraction = 1 - encodeFraction - embedFraction
+    let mergeStderr = ''
     try {
       const trackProgressMonitor = new TrackProgressMonitor(
         libraryItem.media.includedAudioFiles.map((t) => t.duration),
@@ -150,7 +154,7 @@ class AbMergeManager {
         (trackIndex) => SocketAuthority.adminEmitter('track_finished', { libraryItemId: libraryItem.id, ino: task.data.inos[trackIndex] })
       )
       task.data.ffmpeg = new Ffmpeg()
-      await ffmpegHelpers.mergeAudioFiles(libraryItem.media.includedAudioFiles, task.data.duration, task.data.itemCachePath, task.data.tempFilepath, encodingOptions, (progress) => trackProgressMonitor.update(progress), task.data.ffmpeg)
+      mergeStderr = await ffmpegHelpers.mergeAudioFiles(libraryItem.media.includedAudioFiles, task.data.duration, task.data.itemCachePath, task.data.tempFilepath, encodingOptions, (progress) => trackProgressMonitor.update(progress), task.data.ffmpeg)
       delete task.data.ffmpeg
       trackProgressMonitor.finish()
     } catch (error) {
@@ -199,6 +203,49 @@ class AbMergeManager {
       }
       return
     }
+
+    // Check the m4b before the original tracks are moved away: ffmpeg can
+    // finish without an error and still write a file much shorter than the book
+    let verification
+    try {
+      verification = await verifyMergedFile({
+        filepath: task.data.tempFilepath,
+        expectedDuration: task.data.duration,
+        expectedChapterCount: task.data.chapters?.length || 0,
+        inputPaths: task.data.originalTrackPaths,
+        onProgress: (fraction) => {
+          SocketAuthority.adminEmitter('task_progress', { libraryItemId: libraryItem.id, progress: 100 * (encodeFraction + embedFraction + fraction * verifyFraction) })
+        },
+        onProcess: (handle) => {
+          if (handle) task.data.ffmpeg = handle
+          else delete task.data.ffmpeg
+        }
+      })
+    } catch (error) {
+      delete task.data.ffmpeg
+      if (error.message === 'FFMPEG_CANCELED') {
+        Logger.info(`[AbMergeManager] Task cancelled ${task.id}`)
+        return
+      }
+      Logger.error(`[AbMergeManager] Failed to verify "${task.data.tempFilepath}"`, error)
+      verification = { ok: false, reason: { text: 'Verification failed: the m4b file could not be checked. The original audio files were not changed.', key: 'MessageTaskM4bVerifyUnreadable', subs: [] } }
+    }
+    // Canceled between two checks, when no ffmpeg was running to be killed
+    if (task.isFailed) {
+      Logger.info(`[AbMergeManager] Task cancelled ${task.id}`)
+      return
+    }
+    if (!verification.ok) {
+      Logger.error(`[AbMergeManager] ${verification.reason.text}`)
+      const timestampWarnings = (mergeStderr?.match(/Non-monotonic DTS|Queue input is backward in time/g) || []).length
+      if (timestampWarnings) {
+        Logger.error(`[AbMergeManager] ffmpeg reported ${timestampWarnings} timestamp warnings while merging. The track lengths in the library may not match the files; rescanning the book may help.`)
+      }
+      task.setFailed(verification.reason)
+      this.removeTask(task, true)
+      return
+    }
+    Logger.info(`[AbMergeManager] Verified "${task.data.tempFilepath}": plays for ${verification.duration}s, ${verification.chapterCount} chapters, no decoding errors`)
 
     // Move library item tracks to cache
     for (const [index, trackPath] of task.data.originalTrackPaths.entries()) {

@@ -199,6 +199,21 @@ Verified with 12 unit tests, the endpoint against a running server (shift, undo 
 
 **Known limitation:** anthology stories are stored as time ranges, so they do not move with the chapters. A story whose bounds no longer fall on chapter boundaries shows "Custom" times in the story editor until it is re-picked.
 
+### M4B encoder checks its output (server; strings in both clients)
+
+The M4B encoder now checks the m4b before it replaces the original audio files. Before, it moved the originals into the item cache as soon as ffmpeg exited without an error. ffmpeg can do that and still write a file far shorter than the book. When the track lengths ABS gives its concat demuxer are shorter than the real audio (for example, files replaced without a rescan), ffmpeg squeezes the extra audio together with only "Non-monotonic DTS" warnings. In testing, 6 minutes of MP3s came out as a 2:40 m4b.
+
+- `server/utils/m4bVerification.js` runs after the metadata embed and before the originals are touched. It checks that:
+  - **ffprobe can open the file.** A truncated file (no `moov` atom) fails here.
+  - **Every audio packet decodes cleanly.** It runs `ffmpeg -v error -stats -f null`, and any decoding error fails the check. This also measures how long the file really plays.
+  - **The length matches the audio files**, within 1% or 10 seconds, whichever is larger. If it doesn't match ABS's stored length, the input files are decoded and measured before the m4b is failed, so stale track lengths in the library cannot fail a good encode.
+  - **The chapter count matches** the chapters that were written.
+- On failure the task fails with the reason (for example, "the m4b plays for 00:02:40, but the audio files are 00:06:00 long"). The m4b is deleted and the original files are not changed. The log also reports how many timestamp warnings ffmpeg printed while merging (`mergeAudioFiles` now returns its stderr) and suggests a rescan.
+- Progress: encode 85%, metadata 3%, check 12%. Decoding runs at roughly 250–300× real time, so a 13-hour book adds about 3 minutes. Cancel also stops the check.
+- New strings `MessageTaskM4bVerify*` in `client/strings/en-us.json` and the React `src/locales/en-us.json`. Both encoder pages already show the task's error text.
+
+Verified with 10 tests, 6 of which run real ffmpeg on generated files and are skipped when ffmpeg is missing. They cover a good file, a short file, stale library lengths, missing chapters, damaged audio and a truncated file. A full encode through the API was also run: a normal book encoded and passed. A book whose MP3s were replaced without a rescan failed the check, and its original files stayed in place.
+
 ### EPUB ↔ audiobook sync CLI (PRs #7, #8 — `77ca2e3`, `3b9711d`)
 
 Standalone Python 3.10+ tool at `tools/epub-audio-sync/` that force-aligns an EPUB to its audiobook and maps character offsets to audio timestamps (Whispersync-style). Entirely self-contained — shares nothing with the Node codebase and does not affect the server.
