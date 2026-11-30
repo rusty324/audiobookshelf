@@ -11,6 +11,7 @@ const zipHelpers = require('../utils/zipHelpers')
 const { reqSupportsWebp, clampPositiveInt } = require('../utils/index')
 const { ScanResult, AudioMimeType } = require('../utils/constants')
 const anthologyStories = require('../utils/anthologyStories')
+const chapterShift = require('../utils/chapterShift')
 const { getAudioMimeTypeFromExtname, encodeUriPath, filePathToPOSIX, isSameOrSubPath, sanitizeFilename, buildBookOrganizeRelParts } = require('../utils/fileUtils')
 const Watcher = require('../Watcher')
 const LibraryItemScanner = require('../scanner/LibraryItemScanner')
@@ -1118,6 +1119,48 @@ class LibraryItemController {
       success: true,
       updated: hasUpdates
     })
+  }
+
+  /**
+   * POST: /api/items/:id/chapters/shift
+   *
+   * Move one chapter's start to a new time, from the player's "set chapter
+   * start" button. Every later chapter moves by the same amount and keeps its
+   * length; the chapter before ends at the new start. See utils/chapterShift.
+   *
+   * Body: { index: number, start: number } (seconds)
+   * Responds with the new chapters and the previous ones, which the client
+   * saves back through POST /api/items/:id/chapters to undo.
+   *
+   * @param {LibraryItemControllerRequest} req
+   * @param {Response} res
+   */
+  async shiftChapters(req, res) {
+    if (!req.user.canUpdate) {
+      Logger.warn(`[LibraryItemController] User "${req.user.username}" attempted to shift chapters without permission`)
+      return res.sendStatus(403)
+    }
+    if (req.libraryItem.isMissing || !req.libraryItem.isBook || !req.libraryItem.media.hasAudioTracks) {
+      return res.status(400).send('Only books with audio have chapters to move')
+    }
+
+    const media = req.libraryItem.media
+    const previousChapters = (media.chapters || []).map((c) => ({ id: c.id, title: c.title, start: c.start, end: c.end }))
+    const result = chapterShift.shiftChapterStart(previousChapters, req.body?.index, req.body?.start, media.duration)
+    if (result.error) {
+      return res.status(400).send(result.error)
+    }
+
+    if (result.delta !== 0) {
+      media.chapters = result.chapters
+      media.changed('chapters', true)
+      await media.save()
+      await req.libraryItem.saveMetadataFile()
+      SocketAuthority.libraryItemEmitter('item_updated', req.libraryItem)
+      Logger.info(`[LibraryItemController] Moved chapter ${req.body.index} of "${media.title}" by ${result.delta}s`)
+    }
+
+    res.json({ chapters: result.chapters, previousChapters, delta: result.delta })
   }
 
   /**
