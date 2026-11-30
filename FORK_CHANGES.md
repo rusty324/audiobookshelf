@@ -224,6 +224,17 @@ The M4B encoder now checks the m4b before it replaces the original audio files. 
 
 Verified with 10 tests, 6 of which run real ffmpeg on generated files and are skipped when ffmpeg is missing. They cover a good file, a short file, stale library lengths, missing chapters, damaged audio and a truncated file. A full encode through the API was also run: a normal book encoded and passed. A book whose MP3s were replaced without a rescan failed the check, and its original files stayed in place.
 
+### M4B encode audit script
+
+`scripts/check-m4b-backups.js` checks encodes made before the encoder's output check. For every book whose originals the encoder backed up to `cache/items/<item id>/`, it compares the length of the library's m4b with the length of the originals and flags differences over 1% or 10 seconds.
+
+- Lengths are read from file headers, and any mismatch is confirmed by decoding. `--decode` decodes everything and also counts decoding errors in each m4b.
+- It only reads files and the database. It skips cache folders of deleted books and folders holding metadata-embed backups.
+- It exits 1 when a book is flagged.
+- Run it inside the container, which already has node, ffmpeg and the sqlite3 driver: `docker exec -i audiobookshelf node - < check-m4b-backups.js`.
+
+Tested on two encoded books, one whose m4b had been replaced with a 30-second file (flagged, originals 2:00), plus a cache folder for a deleted book (skipped).
+
 ### EPUB ↔ audiobook sync CLI (PRs #7, #8 — `77ca2e3`, `3b9711d`)
 
 Standalone Python 3.10+ tool at `tools/epub-audio-sync/` that force-aligns an EPUB to its audiobook and maps character offsets to audio timestamps (Whispersync-style). Entirely self-contained — shares nothing with the Node codebase and does not affect the server.
