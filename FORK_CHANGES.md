@@ -185,7 +185,7 @@ Verified with unit tests, an HTTP-level harness against a scratch database, and 
 
 **Known limitations:** stories are ranges of audio chapters, so an ebook-only anthology cannot be split; "continue series" on the home page does not know about stories; a series that holds only stories does not appear in the library's series list (its page is reachable from the story's link).
 
-### Set chapter start from the player (server, Vue and React)
+### Set chapter start from the player (PR #37 — `ac88f2f`; React PR #13 — `d366d28`)
 
 A **"Set chapter start to current time"** button in the player, for books whose chapter markers do not line up with the audio. Pressing it records the exact playback position, then a picker lists every chapter; picking one moves that chapter's start to the recorded time and **every later chapter by the same amount**, keeping their lengths, since a marker that is off is usually off for every chapter after it. The chapter before ends at the new start, and the last chapter keeps the book's end.
 
@@ -199,7 +199,17 @@ Verified with 12 unit tests, the endpoint against a running server (shift, undo 
 
 **Known limitation:** anthology stories are stored as time ranges, so they do not move with the chapters. A story whose bounds no longer fall on chapter boundaries shows "Custom" times in the story editor until it is re-picked.
 
-### M4B encoder checks its output (server; strings in both clients)
+### Back button in the Home Screen app (PR #38 — `949f66b`; React PR #14 — `dfbb306`)
+
+Added to an iPhone or iPad Home Screen from Safari, the site opens full screen with no Safari toolbar, so there is no back button and no swipe-back. The app bar now shows a back arrow (left of the menu and logo) in that mode only, and only when there is a page to go back to; it calls `history.back()`.
+
+- Shown when the page runs standalone (`navigator.standalone`, or `display-mode: standalone`) **and** the main pointer is touch, so a desktop browser's installed app, which has its own navigation, does not get it. Never shown in Safari itself.
+- "A page to go back to" is counted, since browsers do not expose the history position: each `history.pushState` adds one, each `popstate` takes one off, and `replaceState` (filters, tabs) does neither. A full reload starts the count again at 0, so the arrow hides until the next navigation.
+- Vue: `client/plugins/standalone-back.client.js` (`$standaloneBack`), used in `client/components/app/Appbar.vue`.
+- React: `src/hooks/useStandaloneBack.ts`, used in `src/app/(main)/AppBar.tsx`. Listeners are notified in a microtask because Next's router calls `pushState` from an insertion effect.
+
+Verified in both clients with an emulated iPhone 13 in Home Screen mode: hidden on the first page, shown after opening a book, back returned to the library and hid it again. It stayed hidden in iPhone Safari and on desktop.
+### M4B encoder checks its output (PR #39; React PR #15 — `8f65124`)
 
 The M4B encoder now checks the m4b before it replaces the original audio files. Before, it moved the originals into the item cache as soon as ffmpeg exited without an error. ffmpeg can do that and still write a file far shorter than the book. When the track lengths ABS gives its concat demuxer are shorter than the real audio (for example, files replaced without a rescan), ffmpeg squeezes the extra audio together with only "Non-monotonic DTS" warnings. In testing, 6 minutes of MP3s came out as a 2:40 m4b.
 
