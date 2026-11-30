@@ -42,6 +42,8 @@
       :sleep-timer-type="sleepTimerType"
       :is-podcast="isPodcast"
       :hasNextItemInQueue="hasNextItemInQueue"
+      :show-set-chapter-start="canSetChapterStart"
+      @setChapterStart="openSetChapterStart"
       @playPause="playPause"
       @jumpForward="jumpForward"
       @jumpBackward="jumpBackward"
@@ -54,6 +56,8 @@
       @showSleepTimer="showSleepTimerModal = true"
       @showPlayerQueueItems="showPlayerQueueItemsModal = true"
     />
+
+    <modals-set-chapter-start-modal v-model="showSetChapterStartModal" :chapters="chapters" :captured-time="setChapterStartTime" :current-chapter="currentChapter" :library-item-id="libraryItemId" />
 
     <modals-bookmarks-modal v-model="showBookmarksModal" :bookmarks="bookmarks" :current-time="bookmarkCurrentTime" :playback-rate="currentPlaybackRate" :library-item-id="libraryItemId" @select="selectBookmark" />
 
@@ -73,6 +77,8 @@ export default {
       totalDuration: 0,
       showBookmarksModal: false,
       bookmarkCurrentTime: 0,
+      showSetChapterStartModal: false,
+      setChapterStartTime: 0,
       playerLoading: false,
       isPlaying: false,
       currentTime: 0,
@@ -131,6 +137,11 @@ export default {
     },
     media() {
       return this.streamLibraryItem?.media || {}
+    },
+    canSetChapterStart() {
+      // Books only (podcast episode chapters are not editable here), and
+      // only for users who may edit chapters
+      return !this.isPodcast && this.$store.getters['user/getUserCanUpdate']
     },
     isPodcast() {
       return this.streamLibraryItem?.mediaType === 'podcast'
@@ -341,6 +352,13 @@ export default {
       if (this.$refs.audioPlayer) {
         this.$refs.audioPlayer.setBufferTime(buffertime)
       }
+    },
+    openSetChapterStart(time) {
+      // The displayed time only updates about once a second; read the exact
+      // position from the player when there is one
+      const exact = this.playerHandler.player?.getCurrentTime?.()
+      this.setChapterStartTime = Number.isFinite(exact) ? exact : time
+      this.showSetChapterStartModal = true
     },
     showBookmarks() {
       this.bookmarkCurrentTime = this.currentTime
