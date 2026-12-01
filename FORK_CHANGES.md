@@ -224,7 +224,7 @@ The M4B encoder now checks the m4b before it replaces the original audio files. 
 
 Verified with 10 tests, 6 of which run real ffmpeg on generated files and are skipped when ffmpeg is missing. They cover a good file, a short file, stale library lengths, missing chapters, damaged audio and a truncated file. A full encode through the API was also run: a normal book encoded and passed. A book whose MP3s were replaced without a rescan failed the check, and its original files stayed in place.
 
-### M4B encode audit script
+### M4B encode audit script (PR #40 — `6707802`)
 
 `scripts/check-m4b-backups.js` checks encodes made before the encoder's output check. For every book whose originals the encoder backed up to `cache/items/<item id>/`, it compares the length of the library's m4b with the length of the originals and flags differences over 1% or 10 seconds.
 
@@ -234,6 +234,22 @@ Verified with 10 tests, 6 of which run real ffmpeg on generated files and are sk
 - Run it inside the container, which already has node, ffmpeg and the sqlite3 driver: `docker exec -i audiobookshelf node - < check-m4b-backups.js`.
 
 Tested on two encoded books, one whose m4b had been replaced with a 30-second file (flagged, originals 2:00), plus a cache folder for a deleted book (skipped).
+
+### Nested-books check script
+
+`scripts/check-nested-books.js` finds books that Audiobookshelf grouped wrongly because of nested folders. An audio file directly in an author or series folder, even briefly, makes that folder a "book". A full scan then folds the books in its subfolders into it, and the folder watcher folds in books added below it later. After the stray file is gone, a full scan marks that item Missing and gives each real book its own item, but the old item keeps their audio and its `metadata.json`/`cover.jpg` (written there by "Store metadata with item").
+
+- It reads the database only. It reports:
+  - books inside another book's folder (including single-file books)
+  - books with audio tracks in subfolders other than `CD1`/`Disc 2`-style disc folders, noting which subfolders are also books of their own
+  - stray top-level metadata and cover files of a "book" with no audio of its own
+- Each flagged book gets advice:
+  - leftover Missing item: delete it with "delete files" unchecked
+  - author or series folder that became a book: delete it the same way, then run a full scan
+  - real book with other books inside its folder: move those folders out, then run a full scan
+- It exits 1 when a book is flagged. Run it like the M4B audit: `docker exec -i audiobookshelf node - < check-nested-books.js`.
+
+Verified by reproducing the problem on a running server: a stray audio file, a full scan, a book added under the watcher, then the file removed and a full scan. The script flagged each stage and left a CD1/CD2 book alone. Six unit tests in `test/server/scripts/checkNestedBooks.test.js`.
 
 ### EPUB ↔ audiobook sync CLI (PRs #7, #8 — `77ca2e3`, `3b9711d`)
 
