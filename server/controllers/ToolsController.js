@@ -156,6 +156,127 @@ class ToolsController {
    * @param {Response} res
    * @param {NextFunction} next
    */
+  /**
+   * Fork: split options as sent by the clients, from a JSON body
+   *
+   * @param {RequestWithLibraryItem} req
+   * @returns {import('../managers/SplitManager').SplitOptions}
+   */
+  static getSplitOptions(req) {
+    const body = req.body || {}
+    return {
+      mode: body.mode,
+      value: body.value == null ? undefined : Number(body.value),
+      snapToChapters: !!body.snapToChapters,
+      // On unless turned off
+      mergeMatter: body.mergeMatter !== false,
+      mergeShortChapters: body.mergeShortChapters !== false
+    }
+  }
+
+  /**
+   * Fork: GET /api/tools/item/:id/splits
+   * Whether the item can be split, the split running on it, and its zips ready to download
+   *
+   * @this import('../routers/ApiRouter')
+   *
+   * @param {RequestWithLibraryItem} req
+   * @param {Response} res
+   */
+  async getItemSplits(req, res) {
+    const running = this.splitManager.pendingTasks.get(req.libraryItem.id)
+    res.json({
+      unsplittableReason: running ? null : this.splitManager.getUnsplittableReason(req.libraryItem),
+      runningTask: running ? running.toJSON() : null,
+      splits: await this.splitManager.getSplits(req.libraryItem.id)
+    })
+  }
+
+  /**
+   * Fork: POST /api/tools/item/:id/split/plan
+   * Where a split would cut, without cutting anything
+   *
+   * @this import('../routers/ApiRouter')
+   *
+   * @param {RequestWithLibraryItem} req
+   * @param {Response} res
+   */
+  async planSplit(req, res) {
+    const reason = this.splitManager.getUnsplittableReason(req.libraryItem)
+    if (reason) return res.status(400).send(reason)
+    const plan = await this.splitManager.planForItem(req.libraryItem, ToolsController.getSplitOptions(req))
+    // Options that don't work for this book are an answer, not a failed request
+    if (plan.error) return res.json({ error: plan.error })
+    res.json({
+      parts: plan.parts.map((p) => ({ index: p.index, start: p.start, end: p.end, duration: p.duration, estimatedSize: p.estimatedSize, title: p.title, chapters: p.chapters.map((c) => c.title) }))
+    })
+  }
+
+  /**
+   * Fork: POST /api/tools/item/:id/split
+   * Start splitting a single-file audiobook into a zip of smaller m4b files
+   *
+   * @this import('../routers/ApiRouter')
+   *
+   * @param {RequestWithLibraryItem} req
+   * @param {Response} res
+   */
+  async startSplit(req, res) {
+    const options = ToolsController.getSplitOptions(req)
+    Logger.info(`[ToolsController] startSplit: "${req.libraryItem.media.title}" with options ${JSON.stringify(options)}`)
+    const result = await this.splitManager.startSplit(req.user, req.libraryItem, options)
+    if (result.error) return res.status(400).send(result.error)
+    res.json({ task: result.task.toJSON() })
+  }
+
+  /**
+   * Fork: DELETE /api/tools/item/:id/split
+   * Cancel the item's running split
+   *
+   * @this import('../routers/ApiRouter')
+   *
+   * @param {RequestWithLibraryItem} req
+   * @param {Response} res
+   */
+  async cancelSplit(req, res) {
+    if (!this.splitManager.cancelSplit(req.libraryItem.id)) return res.status(404).send('No split is running for this audiobook')
+    res.sendStatus(200)
+  }
+
+  /**
+   * Fork: GET /api/tools/splits/:splitId/download
+   *
+   * @this import('../routers/ApiRouter')
+   *
+   * @param {RequestWithUser} req
+   * @param {Response} res
+   */
+  async downloadSplit(req, res) {
+    const split = await this.splitManager.getSplit(req.params.splitId)
+    if (!split) return res.status(404).send('This download has expired or does not exist')
+    Logger.info(`[ToolsController] User "${req.user.username}" downloading split "${split.manifest.zipFilename}"`)
+    res.download(split.zipPath, split.manifest.zipFilename, (error) => {
+      if (error && !res.headersSent) {
+        Logger.error(`[ToolsController] Failed to send split "${split.zipPath}"`, error)
+        res.status(error.code === 'ENOENT' ? 404 : 500).send('Download failed')
+      }
+    })
+  }
+
+  /**
+   * Fork: DELETE /api/tools/splits/:splitId
+   * Delete a split's zip before it expires
+   *
+   * @this import('../routers/ApiRouter')
+   *
+   * @param {RequestWithUser} req
+   * @param {Response} res
+   */
+  async deleteSplit(req, res) {
+    if (!(await this.splitManager.removeSplit(req.params.splitId))) return res.status(404).send('This download has expired or does not exist')
+    res.sendStatus(200)
+  }
+
   async middleware(req, res, next) {
     if (!req.user.isAdminOrUp) {
       Logger.error(`[LibraryItemController] Non-root user "${req.user.username}" attempted to access tools route`)

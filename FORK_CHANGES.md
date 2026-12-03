@@ -251,6 +251,41 @@ Tested on two encoded books, one whose m4b had been replaced with a 30-second fi
 
 Verified by reproducing the problem on a running server: a stray audio file, a full scan, a book added under the watcher, then the file removed and a full scan. The script flagged each stage and left a CD1/CD2 book alone. Six unit tests in `test/server/scripts/checkNestedBooks.test.js`.
 
+### Split an audiobook into smaller files (server, Vue and React)
+
+The reverse of the M4B encoder. A new tool, "Split into Smaller Files", sits next to the encoder on a book's tools page. It cuts a single-file audiobook (m4b, m4a or mp4) into smaller m4b files and offers them as a zip download. **The library is not changed.** The zip is kept for 7 days so it can be downloaded again, then deleted.
+
+- **How to split:** by number of files, longest file (minutes), largest file (MB), or one file per chapter.
+- **Presets:** one file per chapter, audio CD (80 minutes per file), data CD (700 MB per file), 1 hour and 2 hours per file, or custom.
+- **"End each file on a chapter":** on by default in the time and size presets. Each file ends at the last chapter start that fits, so files can be shorter than the limit and never longer. A chapter longer than the limit is still cut inside it. Without it, the book is cut into equal lengths under the limit (13 h at 80 min makes 10 files of 78 min, not 9 full ones and a stub).
+- **One file per chapter has two toggles, both on by default:**
+  - **Front and end matter.** In the run of chapters at the very start and end of the book, credits, dedication, epigraph, foreword, introduction, appendices, acknowledgments, about the author and the like join the first or last real chapter. "Prologue" and "Epilogue" count as real chapters. Matter over 10 minutes keeps its own file, and the short matter after it joins that file.
+  - **Very short chapters.** A chapter under 30 seconds, like a "Part One" heading before Chapter 1, joins the chapter that follows. A short last chapter joins the one before it.
+  - Each file is named after its longest chapter, for example "01 - Prologue.m4b".
+- **How it works:**
+  - The audio is copied, not re-encoded, so it's fast and lossless, with cuts accurate to an AAC frame.
+  - Each part gets the book's tags, a "Part N of M" title (or the chapter title), its track number, the cover, and its own chapters starting at 0.
+  - Before zipping, every part is decoded to check for damage. The parts must add up to the book's length, and in size mode each part must be under the limit.
+  - The zip is stored without compression.
+- **Server:**
+  - `server/utils/splitPlanner.js` decides the cut points. It is pure code, unit tested.
+  - `server/managers/SplitManager.js` runs the task, cuts, checks and zips. It keeps splits in `<metadata>/splits/<id>/` with a `manifest.json`, and removes expired and unfinished ones at startup and hourly.
+  - Routes (admin only, like the other tools), in `forkRoute`:
+    - `GET /api/tools/item/:id/splits`
+    - `POST /api/tools/item/:id/split/plan` (preview; options a book can't use come back as `{ error }`)
+    - `POST /api/tools/item/:id/split`
+    - `DELETE /api/tools/item/:id/split` (cancel)
+    - `GET /api/tools/splits/:splitId/download`
+    - `DELETE /api/tools/splits/:splitId`
+- **Vue:** `client/components/widgets/SplitAudiobookCard.vue`, a third tool on `pages/audiobook/_id/manage.vue` (`?tool=split`).
+- **React:**
+  - `src/components/widgets/audiobook-tools/SplitAudiobookPanel.tsx`, the `split` tool in `useAudiobookTools`
+  - server actions in `toolsActions.ts`
+  - the download proxy `src/app/internal-api/tools/splits/[splitId]/download/route.ts`
+- **Not supported:** books made of several files, or MP3s, would need re-encoding. The tool explains why instead of offering the split.
+
+Verified with 23 planner tests and full runs through the API and both clients. In Vue (desktop) and React (emulated iPhone 13), the preview, a split, the download and delete each worked. A size split with a 1.5 MB limit kept every part under it, the parts decoded to the book's length within 0.2 s, and covers and chapters were checked in each file. A credits-style book split by chapter produced Prologue (with credits and dedication), Chapter 1 (with "Part One"), Chapter 2, Chapter 3 (with "Part Two") and Epilogue (with acknowledgments and credits). Cancel, delete, a second split next to the first, 7-day expiry, non-admin 403 and refusing an MP3 book were also checked.
+
 ### EPUB ↔ audiobook sync CLI (PRs #7, #8 — `77ca2e3`, `3b9711d`)
 
 Standalone Python 3.10+ tool at `tools/epub-audio-sync/` that force-aligns an EPUB to its audiobook and maps character offsets to audio timestamps (Whispersync-style). Entirely self-contained — shares nothing with the Node codebase and does not affect the server.

@@ -67,6 +67,8 @@ class ApiRouter {
     this.playbackSessionManager = Server.playbackSessionManager
     /** @type {import('../managers/AbMergeManager')} */
     this.abMergeManager = Server.abMergeManager
+    /** @type {import('../managers/SplitManager')} */
+    this.splitManager = Server.splitManager
     /** @type {import('../managers/BackupManager')} */
     this.backupManager = Server.backupManager
     /** @type {import('../managers/PodcastManager')} */
@@ -349,6 +351,13 @@ class ApiRouter {
     this.router.delete('/tools/item/:id/encode-m4b', ToolsController.middleware.bind(this), ToolsController.cancelM4bEncode.bind(this))
     this.router.post('/tools/item/:id/embed-metadata', ToolsController.middleware.bind(this), ToolsController.embedAudioFileMetadata.bind(this))
     this.router.post('/tools/batch/embed-metadata', ToolsController.middleware.bind(this), ToolsController.batchEmbedMetadata.bind(this))
+    // Fork: split a single-file audiobook into a zip of smaller m4b files
+    this.router.get('/tools/item/:id/splits', ToolsController.middleware.bind(this), forkRoute(ToolsController.getItemSplits.bind(this)))
+    this.router.post('/tools/item/:id/split/plan', ToolsController.middleware.bind(this), forkRoute(ToolsController.planSplit.bind(this)))
+    this.router.post('/tools/item/:id/split', ToolsController.middleware.bind(this), forkRoute(ToolsController.startSplit.bind(this)))
+    this.router.delete('/tools/item/:id/split', ToolsController.middleware.bind(this), forkRoute(ToolsController.cancelSplit.bind(this)))
+    this.router.get('/tools/splits/:splitId/download', ToolsController.middleware.bind(this), forkRoute(ToolsController.downloadSplit.bind(this)))
+    this.router.delete('/tools/splits/:splitId', ToolsController.middleware.bind(this), forkRoute(ToolsController.deleteSplit.bind(this)))
 
     //
     // RSS Feed Routes (Admin and up)
