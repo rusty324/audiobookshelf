@@ -235,7 +235,7 @@ Verified with 10 tests, 6 of which run real ffmpeg on generated files and are sk
 
 Tested on two encoded books, one whose m4b had been replaced with a 30-second file (flagged, originals 2:00), plus a cache folder for a deleted book (skipped).
 
-### Nested-books check script
+### Nested-books check script (PR #41)
 
 `scripts/check-nested-books.js` finds books that Audiobookshelf grouped wrongly because of nested folders. An audio file directly in an author or series folder, even briefly, makes that folder a "book". A full scan then folds the books in its subfolders into it, and the folder watcher folds in books added below it later. After the stray file is gone, a full scan marks that item Missing and gives each real book its own item, but the old item keeps their audio and its `metadata.json`/`cover.jpg` (written there by "Store metadata with item").
 
@@ -251,7 +251,7 @@ Tested on two encoded books, one whose m4b had been replaced with a 30-second fi
 
 Verified by reproducing the problem on a running server: a stray audio file, a full scan, a book added under the watcher, then the file removed and a full scan. The script flagged each stage and left a CD1/CD2 book alone. Six unit tests in `test/server/scripts/checkNestedBooks.test.js`.
 
-### Split an audiobook into smaller files (server, Vue and React)
+### Split an audiobook into smaller files (PR #42 — `6bf8a65`; React PR #18 — `ccd1c10`)
 
 The reverse of the M4B encoder. A new tool, "Split into Smaller Files", sits next to the encoder on a book's tools page. It cuts a single-file audiobook (m4b, m4a or mp4) into smaller m4b files and offers them as a zip download. **The library is not changed.** The zip is kept for 7 days so it can be downloaded again, then deleted.
 
@@ -292,6 +292,26 @@ Verified with 33 planner and README tests and full runs through the API and both
 - One file per chapter in a folder per story gave six files, all in story folders.
 
 Both zips had the expected names and READMEs. Both clients offered the story presets for books with stories and hid them for a book without any.
+### Chapter CSV import and export (PR #43; React PR #19)
+
+The chapter editor gets **Export CSV** and **Import CSV** buttons, next to Lookup in Vue and next to "Set from tracks" in React. This is client-side only; there are no server changes.
+
+- **Export** downloads what is in the editor, saved or not, as `<Book> - chapters.csv`:
+  - columns `#, Start, End, Title`, with times as `h:mm:ss.mmm` and `""` quoting where needed
+  - a UTF-8 byte order mark, so Excel shows accented titles correctly
+  - CRLF line endings
+- **Import** replaces the editor's chapters with a CSV's. Nothing is saved until Save, and problem rows show the editor's usual errors (first chapter not at 0, out of order, past the end). React asks first when there are unsaved edits; in Vue, Reset brings the saved chapters back.
+- **The reader is forgiving:**
+  - comma, semicolon or tab separated
+  - with or without a header row; header names like Start, Time, Begin, Offset and Title, Name, Chapter are recognised, and a numbers-only "Chapter" column is taken as numbering
+  - times as `1:02:03`, `1:02:03.5`, `01:02:03,250`, `62:03` or plain seconds
+  - quoted cells with delimiters, quotes and line breaks
+
+  Only the start times and titles are used. Each chapter ends where the next starts, and the last at the end of the book, so an End column is ignored. Lines with unreadable times are named in the error ("Unreadable start time on line 3, 5").
+- **Code:** the logic is in `client/plugins/chapterCsv.js` (Vue), with a TypeScript copy in React's `src/lib/chapters/chapterCsv.ts`. The Vue page is `client/pages/audiobook/_id/chapters.vue`, whose toolbar now wraps on narrow screens. In React, the import is `handleImportChaptersCsv` in `useChapterEditor.ts`, and the buttons are in `ChaptersEditModalBody.tsx`.
+- **Known difference:** React's chapter editor keeps whole seconds (upstream behaviour, matching its time picker), so `1:05.5` imports as 1:06 there. Vue keeps 65.5.
+
+Verified with 11 tests in `test/server/clientPlugins/chapterCsv.test.js`, which cover time formats, quoting, an export read back exactly, spreadsheet-style files and error messages. In both clients I exported a book's six chapters and imported an unreadable file (the error named line 3). I then imported a semicolon-separated file with a decimal-comma time and a quoted title containing the delimiter, saved it, and the server had the four new chapters.
 
 ### EPUB ↔ audiobook sync CLI (PRs #7, #8 — `77ca2e3`, `3b9711d`)
 

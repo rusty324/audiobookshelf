@@ -21,11 +21,16 @@
           <ui-checkbox v-model="showSecondInputs" checkbox-bg="primary" small label-class="text-sm text-gray-200 pl-1" :label="$strings.LabelShowSeconds" class="mx-2" />
           <div class="w-32 hidden min-[1120px]:block" />
         </div>
-        <div class="flex items-center mb-3 py-1 -mx-1">
+        <!-- Fork: wraps on narrow screens now that it holds the CSV buttons -->
+        <div class="flex flex-wrap items-center gap-y-2 mb-3 py-1 -mx-1">
           <div class="w-12 hidden min-[1120px]:block" />
           <ui-btn v-if="chapters.length" color="bg-primary" small class="mx-1 whitespace-nowrap" @click.stop="removeAllChaptersClick">{{ $strings.ButtonRemoveAll }}</ui-btn>
           <ui-btn v-if="newChapters.length > 1" :color="showShiftTimes ? 'bg-bg' : 'bg-primary'" class="mx-1 whitespace-nowrap" small @click="showShiftTimes = !showShiftTimes">{{ $strings.ButtonShiftTimes }}</ui-btn>
           <ui-btn color="bg-primary" small :class="{ 'mx-1': newChapters.length > 1 }" @click="showFindChaptersModal = true">{{ $strings.ButtonLookup }}</ui-btn>
+          <!-- Fork: chapters as CSV -->
+          <ui-btn color="bg-primary" small class="mx-1 whitespace-nowrap" :title="$strings.MessageChaptersCsvHelp" @click="exportChaptersCsv">{{ $strings.ButtonExportCsv }}</ui-btn>
+          <ui-btn color="bg-primary" small class="mx-1 whitespace-nowrap" :title="$strings.MessageChaptersCsvHelp" @click="$refs.chaptersCsvInput.click()">{{ $strings.ButtonImportCsv }}</ui-btn>
+          <input ref="chaptersCsvInput" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" class="hidden" @change="importChaptersCsv" />
           <div class="grow" />
           <ui-btn v-if="hasChanges" small class="mx-1" @click.stop="resetChapters">{{ $strings.ButtonReset }}</ui-btn>
           <ui-btn v-if="hasChanges" color="bg-success" class="mx-1" :disabled="!hasChanges" small @click="saveChapters">{{ $strings.ButtonSave }}</ui-btn>
@@ -297,6 +302,7 @@
 
 <script>
 import path from 'path'
+import { chaptersToCsv, chaptersFromCsv, chaptersCsvFilename } from '@/plugins/chapterCsv'
 
 export default {
   async asyncData({ store, params, app, redirect, from }) {
@@ -730,6 +736,39 @@ export default {
       this.chapterData = null
 
       this.checkChapters()
+    },
+    /** Fork: download what is in the editor (saved or not) as CSV */
+    exportChaptersCsv() {
+      const blob = new Blob([chaptersToCsv(this.newChapters, this.mediaDuration)], { type: 'text/csv;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = chaptersCsvFilename(this.title)
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    },
+    /** Fork: replace the editor's chapters with a CSV file's; nothing is saved until Save */
+    async importChaptersCsv(event) {
+      const file = event.target.files?.[0]
+      event.target.value = '' // so the same file can be chosen again
+      if (!file) return
+      let result
+      try {
+        result = chaptersFromCsv(await file.text(), { duration: this.mediaDuration })
+      } catch (error) {
+        console.error('Failed to read chapters CSV', error)
+        result = { error: error.message }
+      }
+      if (result.error) {
+        this.$toast.error(this.$getString('ToastChaptersCsvImportFailed', [result.error]))
+        return
+      }
+      this.lockedChapters = new Set()
+      this.newChapters = result.chapters.map((chapter, id) => ({ ...chapter, id, error: null }))
+      this.checkChapters()
+      this.$toast.success(this.$getString('ToastChaptersCsvImported', [result.chapters.length]))
     },
     applyChapterData() {
       let index = 0
