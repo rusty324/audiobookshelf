@@ -29,6 +29,7 @@ const PublicRouter = require('./routers/PublicRouter')
 const LogManager = require('./managers/LogManager')
 const EmailManager = require('./managers/EmailManager')
 const AbMergeManager = require('./managers/AbMergeManager')
+const SplitManager = require('./managers/SplitManager')
 const CacheManager = require('./managers/CacheManager')
 const BackupManager = require('./managers/BackupManager')
 const PlaybackSessionManager = require('./managers/PlaybackSessionManager')
@@ -131,6 +132,7 @@ class Server {
     this.emailManager = new EmailManager()
     this.backupManager = new BackupManager()
     this.abMergeManager = new AbMergeManager()
+    this.splitManager = new SplitManager()
     this.playbackSessionManager = new PlaybackSessionManager()
     this.podcastManager = new PodcastManager()
     this.audioMetadataManager = new AudioMetadataMangaer()
@@ -203,6 +205,7 @@ class Server {
 
     await ShareManager.init()
     await this.backupManager.init()
+    await this.splitManager.init()
     await RssFeedManager.init()
 
     const libraries = await Database.libraryModel.getAllWithFolders()
