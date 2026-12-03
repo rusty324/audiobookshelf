@@ -67,7 +67,12 @@
 
     <div class="w-full h-px bg-white/10 my-8" />
 
-    <div class="w-full max-w-4xl mx-auto">
+    <!-- Fork: split into smaller files; replaces the encode/embed controls -->
+    <div v-if="isSplitTool" class="w-full max-w-4xl mx-auto mb-8">
+      <widgets-split-audiobook-card :library-item-id="libraryItemId" />
+    </div>
+
+    <div v-else class="w-full max-w-4xl mx-auto">
       <!-- queued alert -->
       <widgets-alert v-if="isMetadataEmbedQueued" type="warning" class="mb-4">
         <p class="text-lg">{{ $getString('MessageEmbedQueue', [queuedEmbedLIds.length]) }}</p>
@@ -258,6 +263,9 @@ export default {
     isM4BTool() {
       return this.selectedTool === 'm4b'
     },
+    isSplitTool() {
+      return this.selectedTool === 'split'
+    },
     libraryItemId() {
       return this.libraryItem.id
     },
@@ -282,7 +290,8 @@ export default {
     availableTools() {
       return [
         { value: 'embed', text: this.$strings.LabelToolsEmbedMetadata },
-        { value: 'm4b', text: this.$strings.LabelToolsM4bEncoder }
+        { value: 'm4b', text: this.$strings.LabelToolsM4bEncoder },
+        { value: 'split', text: this.$strings.LabelToolsSplitAudiobook }
       ]
     },
     taskFailed() {
@@ -402,9 +411,9 @@ export default {
     },
     init() {
       this.fetchMetadataEmbedObject()
-      if (this.$route.query.tool === 'm4b') {
-        if (this.availableTools.some((t) => t.value === 'm4b')) {
-          this.selectedTool = 'm4b'
+      if (this.$route.query.tool === 'm4b' || this.$route.query.tool === 'split') {
+        if (this.availableTools.some((t) => t.value === this.$route.query.tool)) {
+          this.selectedTool = this.$route.query.tool
         } else {
           this.selectedToolUpdated()
         }

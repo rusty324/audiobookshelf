@@ -2,6 +2,7 @@ const express = require('express')
 const Path = require('path')
 const sequelize = require('sequelize')
 
+const { rateLimit } = require('express-rate-limit')
 const Logger = require('../Logger')
 const Database = require('../Database')
 const SocketAuthority = require('../SocketAuthority')
@@ -48,6 +49,22 @@ const ApiKeyController = require('../controllers/ApiKeyController')
  * @param {Function} handler already bound route handler
  * @returns {Function}
  */
+/**
+ * Fork: per-user limit for the split routes that do real work (ffmpeg, reading a zip from disk).
+ * Keyed on the signed-in user, not the client IP, so it works behind reverse proxies.
+ */
+const splitRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.user?.id || 'anonymous',
+  handler: (req, res) => {
+    Logger.warn(`[ApiRouter] Split rate limit exceeded - ${req.method} ${req.path}, User: ${req.user?.id}`)
+    res.status(429).send('Too many requests, try again in a minute')
+  }
+})
+
 function forkRoute(handler) {
   return async (req, res, next) => {
     try {
@@ -67,6 +84,8 @@ class ApiRouter {
     this.playbackSessionManager = Server.playbackSessionManager
     /** @type {import('../managers/AbMergeManager')} */
     this.abMergeManager = Server.abMergeManager
+    /** @type {import('../managers/SplitManager')} */
+    this.splitManager = Server.splitManager
     /** @type {import('../managers/BackupManager')} */
     this.backupManager = Server.backupManager
     /** @type {import('../managers/PodcastManager')} */
@@ -349,6 +368,13 @@ class ApiRouter {
     this.router.delete('/tools/item/:id/encode-m4b', ToolsController.middleware.bind(this), ToolsController.cancelM4bEncode.bind(this))
     this.router.post('/tools/item/:id/embed-metadata', ToolsController.middleware.bind(this), ToolsController.embedAudioFileMetadata.bind(this))
     this.router.post('/tools/batch/embed-metadata', ToolsController.middleware.bind(this), ToolsController.batchEmbedMetadata.bind(this))
+    // Fork: split a single-file audiobook into a zip of smaller m4b files
+    this.router.get('/tools/item/:id/splits', ToolsController.middleware.bind(this), forkRoute(ToolsController.getItemSplits.bind(this)))
+    this.router.post('/tools/item/:id/split/plan', ToolsController.middleware.bind(this), forkRoute(ToolsController.planSplit.bind(this)))
+    this.router.post('/tools/item/:id/split', splitRateLimiter, ToolsController.middleware.bind(this), forkRoute(ToolsController.startSplit.bind(this)))
+    this.router.delete('/tools/item/:id/split', ToolsController.middleware.bind(this), forkRoute(ToolsController.cancelSplit.bind(this)))
+    this.router.get('/tools/splits/:splitId/download', splitRateLimiter, ToolsController.middleware.bind(this), forkRoute(ToolsController.downloadSplit.bind(this)))
+    this.router.delete('/tools/splits/:splitId', ToolsController.middleware.bind(this), forkRoute(ToolsController.deleteSplit.bind(this)))
 
     //
     // RSS Feed Routes (Admin and up)
