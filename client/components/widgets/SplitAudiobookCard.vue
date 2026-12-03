@@ -22,7 +22,7 @@
         </template>
       </div>
 
-      <div v-if="mode === 'chapters'" class="mb-4 space-y-3">
+      <div v-if="usesMergeToggles" class="mb-4 space-y-3">
         <div>
           <div class="flex items-center">
             <ui-toggle-switch v-model="mergeMatter" :disabled="isRunning" :label="$strings.LabelSplitMergeMatter" @input="schedulePlan" />
@@ -107,6 +107,10 @@
       </div>
       <div class="flex items-start">
         <span class="material-symbols text-base text-warning pt-0.5">star</span>
+        <p class="ml-2">{{ $strings.MessageSplitReadme }}</p>
+      </div>
+      <div class="flex items-start">
+        <span class="material-symbols text-base text-warning pt-0.5">star</span>
         <p class="ml-2">{{ $strings.MessageSplitDiskSpace }}</p>
       </div>
     </div>
@@ -122,6 +126,9 @@
 const MB = 1024 * 1024
 const PRESETS = {
   chapters: { mode: 'chapters', value: null, snap: false },
+  // Anthologies only
+  stories: { mode: 'stories', value: null, snap: false },
+  'chapters-by-story': { mode: 'chapters', value: null, snap: false, groupByStory: true },
   'audio-cd': { mode: 'duration', value: 80 * 60, snap: true },
   'data-cd': { mode: 'size', value: 700 * MB, snap: true },
   'one-hour': { mode: 'duration', value: 60 * 60, snap: true },
@@ -141,6 +148,7 @@ export default {
       mergeMatter: true,
       mergeShortChapters: true,
       unsplittableReason: null,
+      storyCount: 0,
       plan: null,
       planError: null,
       planTimeout: null,
@@ -151,8 +159,15 @@ export default {
   },
   computed: {
     presetItems() {
+      const storyPresets = this.storyCount
+        ? [
+            { value: 'stories', text: this.$strings.LabelSplitPresetStories },
+            { value: 'chapters-by-story', text: this.$strings.LabelSplitPresetChaptersByStory }
+          ]
+        : []
       return [
         { value: 'chapters', text: this.$strings.LabelSplitPresetChapters },
+        ...storyPresets,
         { value: 'audio-cd', text: this.$strings.LabelSplitPresetAudioCd },
         { value: 'data-cd', text: this.$strings.LabelSplitPresetDataCd },
         { value: 'one-hour', text: this.$strings.LabelSplitPresetOneHour },
@@ -161,12 +176,7 @@ export default {
       ]
     },
     modeItems() {
-      return [
-        { value: 'count', text: this.$strings.LabelSplitModeCount },
-        { value: 'duration', text: this.$strings.LabelSplitModeDuration },
-        { value: 'size', text: this.$strings.LabelSplitModeSize },
-        { value: 'chapters', text: this.$strings.LabelSplitPresetChapters }
-      ]
+      return [{ value: 'count', text: this.$strings.LabelSplitModeCount }, { value: 'duration', text: this.$strings.LabelSplitModeDuration }, { value: 'size', text: this.$strings.LabelSplitModeSize }, { value: 'chapters', text: this.$strings.LabelSplitPresetChapters }, ...(this.storyCount ? [{ value: 'stories', text: this.$strings.LabelSplitPresetStories }] : [])]
     },
     modeLabel() {
       return this.modeItems.find((m) => m.value === this.customMode)?.text || ''
@@ -184,7 +194,12 @@ export default {
       return null
     },
     options() {
-      return { mode: this.mode, value: this.value, snapToChapters: this.snapToChapters, mergeMatter: this.mergeMatter, mergeShortChapters: this.mergeShortChapters }
+      const groupByStory = this.preset !== 'custom' && !!PRESETS[this.preset].groupByStory
+      return { mode: this.mode, value: this.value, snapToChapters: this.snapToChapters, mergeMatter: this.mergeMatter, mergeShortChapters: this.mergeShortChapters, groupByStory }
+    },
+    /** Chapter and story splits merge matter and short chapters; the others can end on chapters */
+    usesMergeToggles() {
+      return this.mode === 'chapters' || this.mode === 'stories'
     },
     splitTask() {
       return this.$store.getters['tasks/getTasksByLibraryItemId'](this.libraryItemId).find((t) => t.action === 'split-audiobook') || null
@@ -228,6 +243,7 @@ export default {
       try {
         const data = await this.$axios.$get(`/api/tools/item/${this.libraryItemId}/splits`)
         this.unsplittableReason = data.unsplittableReason
+        this.storyCount = data.storyCount || 0
         this.splits = data.splits
       } catch (error) {
         console.error('Failed to load splits', error)

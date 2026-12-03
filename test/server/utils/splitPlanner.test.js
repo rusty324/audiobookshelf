@@ -244,3 +244,80 @@ describe('splitPlanner chapters mode merging', () => {
     ).to.deep.equal(['Chapter 1', 'Chapter 2 + The End'])
   })
 })
+
+describe('splitPlanner anthology stories', () => {
+  // Opening credits, an editor's introduction, three stories of two chapters each with a short introduction
+  // before the second, an afterword, and closing credits
+  const spec = [
+    ['Opening Credits', 30],
+    ["Editor's Introduction", 300],
+    ['The First Story: Part 1', 900],
+    ['The First Story: Part 2', 800],
+    ['Introduction to The Second Story', 60],
+    ['The Second Story: Part 1', 1000],
+    ['The Second Story: Part 2', 700],
+    ['The Third Story: Part 1', 1200],
+    ['The Third Story: Part 2', 600],
+    ['Afterword', 240],
+    ['Closing Credits', 25]
+  ]
+  const at = (index) => spec.slice(0, index).reduce((t, [, s]) => t + s, 0)
+  const chapters = spec.map(([title, seconds], i) => ({ id: i, start: at(i), end: at(i) + seconds, title }))
+  const duration = at(spec.length)
+  const stories = [
+    { title: 'The First Story', start: at(2), end: at(4) },
+    { title: 'The Second Story', start: at(5), end: at(7) },
+    { title: 'The Third Story', start: at(7), end: at(9) }
+  ]
+  const base = { duration, fileSize: duration * 10000, chapters, stories }
+  const files = (plan) => plan.parts.map((p) => p.chapters.map((c) => c.title).join(' + '))
+
+  it('makes one file per story, keeping matter with the stories next to it', () => {
+    const plan = planSplit({ ...base, mode: 'stories' })
+    expect(files(plan)).to.deep.equal(["Opening Credits + Editor's Introduction + The First Story: Part 1 + The First Story: Part 2", 'Introduction to The Second Story + The Second Story: Part 1 + The Second Story: Part 2', 'The Third Story: Part 1 + The Third Story: Part 2 + Afterword + Closing Credits'])
+    expect(plan.parts.map((p) => p.title)).to.deep.equal(['The First Story', 'The Second Story', 'The Third Story'])
+  })
+
+  it('without merging, gives the audio outside stories files of its own', () => {
+    const plan = planSplit({ ...base, mode: 'stories', mergeMatter: false, mergeShortChapters: false })
+    expect(plan.parts.map((p) => p.title)).to.deep.equal(['Opening Credits', "Editor's Introduction", 'The First Story', 'Introduction to The Second Story', 'The Second Story', 'The Third Story', 'Afterword', 'Closing Credits'])
+  })
+
+  it('needs stories', () => {
+    expect(planSplit({ ...base, stories: [], mode: 'stories' }).error).to.match(/no anthology stories/)
+  })
+
+  it('one file per chapter grouped by story: never puts two stories in one file, and says which story each file is in', () => {
+    // A 5-second chapter at the end of the first story would otherwise join the next story's first chapter
+    const shortEnd = spec.map((c) => [...c])
+    shortEnd[3] = ['The First Story: Coda', 5]
+    const at2 = (index) => shortEnd.slice(0, index).reduce((t, [, s]) => t + s, 0)
+    const chapters2 = shortEnd.map(([title, seconds], i) => ({ id: i, start: at2(i), end: at2(i) + seconds, title }))
+    const stories2 = [
+      { title: 'The First Story', start: at2(2), end: at2(4) },
+      { title: 'The Second Story', start: at2(5), end: at2(7) }
+    ]
+    const plan = planSplit({ duration: at2(shortEnd.length), fileSize: 1e8, chapters: chapters2, stories: stories2, mode: 'chapters', groupByStory: true })
+    for (const part of plan.parts) {
+      const touched = stories2.filter((s) => Math.min(s.end, part.end) - Math.max(s.start, part.start) > 0)
+      expect(touched.length, part.title).to.be.at.most(1)
+    }
+    // The 5-second coda would join the next chapter, which is in the next story: it stays with its own story instead
+    expect(plan.parts.find((p) => p.title === 'The First Story: Coda').story).to.deep.equal({ index: 1, title: 'The First Story' })
+    expect(plan.parts.find((p) => p.title === 'The Second Story: Part 1').story).to.deep.equal({ index: 2, title: 'The Second Story' })
+  })
+
+  it('one file per chapter without grouping still reports the story of each file', () => {
+    const plan = planSplit({ ...base, mode: 'chapters' })
+    expect(plan.parts.find((p) => p.title === 'The Third Story: Part 2').story).to.deep.equal({ index: 3, title: 'The Third Story' })
+    // The credits and the editor's introduction join the first story's first chapter, so that file is in the first story
+    expect(plan.parts[0].chapters.map((c) => c.title)).to.deep.equal(['Opening Credits', "Editor's Introduction", 'The First Story: Part 1'])
+    expect(plan.parts[0].story).to.deep.equal({ index: 1, title: 'The First Story' })
+  })
+
+  it('one file per chapter grouped by story: matter before a story joins that story, like one file per story', () => {
+    const plan = planSplit({ ...base, mode: 'chapters', groupByStory: true })
+    expect(files(plan)).to.deep.equal(["Opening Credits + Editor's Introduction + The First Story: Part 1", 'The First Story: Part 2', 'Introduction to The Second Story + The Second Story: Part 1', 'The Second Story: Part 2', 'The Third Story: Part 1', 'The Third Story: Part 2 + Afterword + Closing Credits'])
+    expect(plan.parts.map((p) => p.story.index)).to.deep.equal([1, 1, 2, 2, 3, 3])
+  })
+})

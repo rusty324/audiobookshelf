@@ -11,6 +11,8 @@ const ffmpegHelpers = require('../utils/ffmpegHelpers')
 const { sanitizeFilename } = require('../utils/fileUtils')
 const { planSplit } = require('../utils/splitPlanner')
 const { decodeAudio, durationsMatch } = require('../utils/m4bVerification')
+const { describeSplit, zipName, buildReadme } = require('../utils/splitReadme')
+const Database = require('../Database')
 
 /**
  * Splits a single-file audiobook into smaller m4b files and offers them as a
@@ -36,6 +38,7 @@ const SPLITTABLE_EXTENSIONS = ['.m4b', '.m4a', '.mp4']
  * @property {boolean} [snapToChapters]
  * @property {boolean} [mergeMatter] chapters mode: front/end matter stays with the first/last real chapter
  * @property {boolean} [mergeShortChapters] chapters mode: chapters under 30 s stay with the next one
+ * @property {boolean} [groupByStory] chapters mode: files never span two anthology stories, and sit in a folder per story
  *
  * @typedef SplitManifest
  * @property {string} id
@@ -45,7 +48,8 @@ const SPLITTABLE_EXTENSIONS = ['.m4b', '.m4a', '.mp4']
  * @property {number} createdAt
  * @property {number} expiresAt
  * @property {SplitOptions} options
- * @property {{ filename: string, start: number, end: number, duration: number, size: number }[]} parts
+ * @property {string} description how it was split, in words
+ * @property {{ filename: string, start: number, end: number, duration: number, size: number, story: string|null }[]} parts filename is the path inside the zip
  * @property {string} zipFilename
  * @property {number} zipSize
  */
@@ -102,6 +106,7 @@ class SplitManager {
    */
   async planForItem(libraryItem, options) {
     const audioFile = libraryItem.media.includedAudioFiles[0]
+    const stories = await this.getStories(libraryItem)
     const stat = await fs.stat(audioFile.metadata.path).catch(() => null)
     const coverSize = await this.getCoverSize(libraryItem)
     return planSplit({
@@ -113,9 +118,23 @@ class SplitManager {
       snapToChapters: !!options.snapToChapters,
       mergeMatter: options.mergeMatter !== false,
       mergeShortChapters: options.mergeShortChapters !== false,
+      stories,
+      groupByStory: !!options.groupByStory,
       // Every part carries the cover and the tags; 16 kB covers the tags and chapter list
       overheadBytes: coverSize + 16 * 1024
     })
+  }
+
+  /**
+   * The book's anthology stories as time ranges (fork feature)
+   *
+   * @param {import('../models/LibraryItem')} libraryItem
+   * @returns {Promise<{ title: string, start: number, end: number }[]>}
+   */
+  async getStories(libraryItem) {
+    if (!libraryItem.isBook || !Database.anthologyStoryModel) return []
+    const stories = await Database.anthologyStoryModel.getForBook(libraryItem.media.id).catch(() => [])
+    return stories.map((s) => ({ title: s.title, start: s.startTime, end: s.endTime }))
   }
 
   async getCoverSize(libraryItem) {
@@ -179,18 +198,22 @@ class SplitManager {
     for (const part of parts) {
       if (isCanceled()) return
       const number = String(part.index).padStart(digits, '0')
-      const label = options.mode === 'chapters' ? part.title : `Part ${number}`
-      const filename = sanitizeFilename(options.mode === 'chapters' ? `${number} - ${label}.m4b` : `${baseName} - ${label}.m4b`)
-      const output = Path.join(workDir, filename)
+      // Chapter and story files are named after their chapter or story; the others are numbered parts
+      const named = options.mode === 'chapters' || options.mode === 'stories'
+      const label = named ? part.title : `Part ${number}`
+      const filename = sanitizeFilename(named ? `${number} - ${label}.m4b` : `${baseName} - ${label}.m4b`)
+      // Grouped by story: "02 - The Second Story/07 - Chapter 3.m4b"
+      const folder = options.mode === 'chapters' && options.groupByStory && part.story ? sanitizeFilename(`${String(part.story.index).padStart(2, '0')} - ${part.story.title}`) : null
+      const output = Path.join(workDir, `${number}.m4b`)
       const metadataPath = Path.join(workDir, `part-${number}.ffmetadata`)
-      const tags = { ...ffmetadataBase, title: options.mode === 'chapters' ? label : `${title} - Part ${part.index} of ${parts.length}`, track: `${part.index}/${parts.length}` }
+      const tags = { ...ffmetadataBase, title: named ? label : `${title} - Part ${part.index} of ${parts.length}`, track: `${part.index}/${parts.length}` }
       if (!(await ffmpegHelpers.writeFFMetadataFile(tags, part.chapters, metadataPath))) throw new Error('Failed to write metadata file')
 
       const ok = await this.cutPart(task, source, part, metadataPath, coverPath, output)
       if (isCanceled()) return
       if (!ok) return this.failTask(task, libraryItem.id, dir, `Failed to cut part ${part.index}`, 'MessageTaskSplitCutFailed', [String(part.index)])
       await fs.remove(metadataPath)
-      files.push({ filename, path: output, part })
+      files.push({ filename: folder ? `${folder}/${filename}` : filename, path: output, part })
       progress((0.2 * part.end) / totalDuration)
     }
 
@@ -220,18 +243,31 @@ class SplitManager {
       return this.failTask(task, libraryItem.id, dir, 'The parts do not add up to the length of the book', 'MessageTaskSplitLengthMismatch')
     }
 
-    // 3. Zip them (no compression: the audio is already compressed)
+    // 3. Zip them with a README (no compression: the audio is already compressed)
     if (isCanceled()) return
-    const zipFilename = sanitizeFilename(`${title} (${parts.length} parts).zip`)
+    const now = Date.now()
+    const zipFilename = sanitizeFilename(zipName(title, options, parts.length, now))
     const zipPath = Path.join(dir, zipFilename)
-    await this.zipFiles(
-      files.map((f) => ({ path: f.path, name: f.filename })),
-      zipPath
+    const sourceStat = await fs.stat(source).catch(() => null)
+    const readmePath = Path.join(workDir, 'README.txt')
+    await fs.writeFile(
+      readmePath,
+      buildReadme({
+        id: Path.basename(dir),
+        title,
+        author: libraryItem.media.authorName,
+        sourceFilename: Path.basename(source),
+        sourceDuration: libraryItem.media.includedAudioFiles[0].duration,
+        sourceSize: sourceStat?.size || 0,
+        options,
+        createdAt: now,
+        files: files.map((f) => ({ zipName: f.filename, part: f.part, duration: f.duration, size: f.size }))
+      })
     )
+    await this.zipFiles([{ path: readmePath, name: 'README.txt' }, ...files.map((f) => ({ path: f.path, name: f.filename }))], zipPath)
     await fs.remove(workDir)
     if (isCanceled()) return
 
-    const now = Date.now()
     /** @type {SplitManifest} */
     const manifest = {
       id: Path.basename(dir),
@@ -245,9 +281,11 @@ class SplitManager {
         value: options.value == null ? null : Number(options.value),
         snapToChapters: !!options.snapToChapters,
         mergeMatter: options.mergeMatter !== false,
-        mergeShortChapters: options.mergeShortChapters !== false
+        mergeShortChapters: options.mergeShortChapters !== false,
+        groupByStory: !!options.groupByStory
       },
-      parts: files.map((f) => ({ filename: f.filename, start: f.part.start, end: f.part.end, duration: f.duration, size: f.size })),
+      description: describeSplit(options),
+      parts: files.map((f) => ({ filename: f.filename, start: f.part.start, end: f.part.end, duration: f.duration, size: f.size, story: f.part.story?.title || null })),
       zipFilename,
       zipSize: (await fs.stat(zipPath)).size
     }

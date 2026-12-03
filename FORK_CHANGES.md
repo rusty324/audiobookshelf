@@ -255,8 +255,10 @@ Verified by reproducing the problem on a running server: a stray audio file, a f
 
 The reverse of the M4B encoder. A new tool, "Split into Smaller Files", sits next to the encoder on a book's tools page. It cuts a single-file audiobook (m4b, m4a or mp4) into smaller m4b files and offers them as a zip download. **The library is not changed.** The zip is kept for 7 days so it can be downloaded again, then deleted.
 
-- **How to split:** by number of files, longest file (minutes), largest file (MB), or one file per chapter.
-- **Presets:** one file per chapter, audio CD (80 minutes per file), data CD (700 MB per file), 1 hour and 2 hours per file, or custom.
+- **How to split:** by number of files, longest file (minutes), largest file (MB), one file per chapter, or, for anthologies, one file per story.
+- **Presets:** one file per chapter, audio CD (80 minutes per file), data CD (700 MB per file), 1 hour and 2 hours per file, or custom. Books with anthology stories also get:
+  - **One file per story:** each story is one file, named after it, with its chapters inside. Audio outside any story follows the matter rules below: opening credits and an editor's introduction join the first story, an introduction between two stories joins the story after it, and an afterword and the closing credits join the last story.
+  - **One file per chapter, in a folder per story:** the zip has a folder per story, and no file holds parts of two stories. Matter merges as in one file per story; where a file would reach into the next story, it is cut where the earlier story ends.
 - **"End each file on a chapter":** on by default in the time and size presets. Each file ends at the last chapter start that fits, so files can be shorter than the limit and never longer. A chapter longer than the limit is still cut inside it. Without it, the book is cut into equal lengths under the limit (13 h at 80 min makes 10 files of 78 min, not 9 full ones and a stub).
 - **One file per chapter has two toggles, both on by default:**
   - **Front and end matter.** In the run of chapters at the very start and end of the book, credits, dedication, epigraph, foreword, introduction, appendices, acknowledgments, about the author and the like join the first or last real chapter. "Prologue" and "Epilogue" count as real chapters. Matter over 10 minutes keeps its own file, and the short matter after it joins that file.
@@ -266,9 +268,10 @@ The reverse of the M4B encoder. A new tool, "Split into Smaller Files", sits nex
   - The audio is copied, not re-encoded, so it's fast and lossless, with cuts accurate to an AAC frame.
   - Each part gets the book's tags, a "Part N of M" title (or the chapter title), its track number, the cover, and its own chapters starting at 0.
   - Before zipping, every part is decoded to check for damage. The parts must add up to the book's length, and in size mode each part must be under the limit.
-  - The zip is stored without compression.
+  - The zip is stored without compression. It is named after how the book was split, for example `Rivers of London - up to 80 min per file, ending on chapters (10 files, 2026-12-03).zip`.
+  - It contains a `README.txt` (`server/utils/splitReadme.js`) with the source file, the settings in words, and a table of every file with its start in the book, length, size, story, and chapters with times inside the file.
 - **Server:**
-  - `server/utils/splitPlanner.js` decides the cut points. It is pure code, unit tested.
+  - `server/utils/splitPlanner.js` decides the cut points. It is pure code, unit tested. Stories come from the fork's `anthologyStories`, read through `AnthologyStory.getForBook`.
   - `server/managers/SplitManager.js` runs the task, cuts, checks and zips. It keeps splits in `<metadata>/splits/<id>/` with a `manifest.json`, and removes expired and unfinished ones at startup and hourly.
   - Routes (admin only, like the other tools), in `forkRoute`:
     - `GET /api/tools/item/:id/splits`
@@ -284,7 +287,11 @@ The reverse of the M4B encoder. A new tool, "Split into Smaller Files", sits nex
   - the download proxy `src/app/internal-api/tools/splits/[splitId]/download/route.ts`
 - **Not supported:** books made of several files, or MP3s, would need re-encoding. The tool explains why instead of offering the split.
 
-Verified with 23 planner tests and full runs through the API and both clients. In Vue (desktop) and React (emulated iPhone 13), the preview, a split, the download and delete each worked. A size split with a 1.5 MB limit kept every part under it, the parts decoded to the book's length within 0.2 s, and covers and chapters were checked in each file. A credits-style book split by chapter produced Prologue (with credits and dedication), Chapter 1 (with "Part One"), Chapter 2, Chapter 3 (with "Part Two") and Epilogue (with acknowledgments and credits). Cancel, delete, a second split next to the first, 7-day expiry, non-admin 403 and refusing an MP3 book were also checked.
+Verified with 33 planner and README tests and full runs through the API and both clients. In Vue (desktop) and React (emulated iPhone 13), the preview, a split, the download and delete each worked. A size split with a 1.5 MB limit kept every part under it, the parts decoded to the book's length within 0.2 s, and covers and chapters were checked in each file. A credits-style book split by chapter produced Prologue (with credits and dedication), Chapter 1 (with "Part One"), Chapter 2, Chapter 3 (with "Part Two") and Epilogue (with acknowledgments and credits). Cancel, delete, a second split next to the first, 7-day expiry, non-admin 403 and refusing an MP3 book were also checked. A three-story anthology test book was split two ways:
+- One file per story gave three story files, with the credits, introductions and afterword merged as described.
+- One file per chapter in a folder per story gave six files, all in story folders.
+
+Both zips had the expected names and READMEs. Both clients offered the story presets for books with stories and hid them for a book without any.
 
 ### EPUB ↔ audiobook sync CLI (PRs #7, #8 — `77ca2e3`, `3b9711d`)
 

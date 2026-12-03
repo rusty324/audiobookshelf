@@ -170,7 +170,8 @@ class ToolsController {
       snapToChapters: !!body.snapToChapters,
       // On unless turned off
       mergeMatter: body.mergeMatter !== false,
-      mergeShortChapters: body.mergeShortChapters !== false
+      mergeShortChapters: body.mergeShortChapters !== false,
+      groupByStory: !!body.groupByStory
     }
   }
 
@@ -188,6 +189,8 @@ class ToolsController {
     res.json({
       unsplittableReason: running ? null : this.splitManager.getUnsplittableReason(req.libraryItem),
       runningTask: running ? running.toJSON() : null,
+      // Fork anthologies: the story presets are offered when the book has stories
+      storyCount: (await this.splitManager.getStories(req.libraryItem)).length,
       splits: await this.splitManager.getSplits(req.libraryItem.id)
     })
   }
@@ -208,7 +211,7 @@ class ToolsController {
     // Options that don't work for this book are an answer, not a failed request
     if (plan.error) return res.json({ error: plan.error })
     res.json({
-      parts: plan.parts.map((p) => ({ index: p.index, start: p.start, end: p.end, duration: p.duration, estimatedSize: p.estimatedSize, title: p.title, chapters: p.chapters.map((c) => c.title) }))
+      parts: plan.parts.map((p) => ({ index: p.index, start: p.start, end: p.end, duration: p.duration, estimatedSize: p.estimatedSize, title: p.title, story: p.story?.title || null, chapters: p.chapters.map((c) => c.title) }))
     })
   }
 
