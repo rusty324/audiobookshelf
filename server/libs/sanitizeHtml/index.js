@@ -202,7 +202,8 @@ function sanitizeHtml(html, options, _recursing) {
     }
   });
 
-  const transformTagsMap = {};
+  // Fork: a Map, so a tag name from the input can never reach a prototype method
+  const transformTagsMap = new Map();
   let transformTagsAll;
   each(options.transformTags, function (transform, tag) {
     let transFun;
@@ -214,7 +215,7 @@ function sanitizeHtml(html, options, _recursing) {
     if (tag === '*') {
       transformTagsAll = transFun;
     } else {
-      transformTagsMap[tag] = transFun;
+      transformTagsMap.set(tag, transFun);
     }
   });
 
@@ -246,8 +247,9 @@ function sanitizeHtml(html, options, _recursing) {
       let skip = false;
       const hasText = !!frame.text;
       let transformedTag;
-      if (has(transformTagsMap, name)) {
-        transformedTag = transformTagsMap[name](name, attribs);
+      const transformTag = transformTagsMap.get(name);
+      if (typeof transformTag === 'function') {
+        transformedTag = transformTag(name, attribs);
 
         frame.attribs = attribs = transformedTag.attribs;
 
