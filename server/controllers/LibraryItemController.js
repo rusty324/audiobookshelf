@@ -8,7 +8,7 @@ const SocketAuthority = require('../SocketAuthority')
 const Database = require('../Database')
 
 const zipHelpers = require('../utils/zipHelpers')
-const { reqSupportsWebp, clampPositiveInt } = require('../utils/index')
+const { reqSupportsWebp, clampPositiveInt, isUUID } = require('../utils/index')
 const { ScanResult, AudioMimeType } = require('../utils/constants')
 const anthologyStories = require('../utils/anthologyStories')
 const chapterShift = require('../utils/chapterShift')
@@ -436,7 +436,7 @@ class LibraryItemController {
     if (req.query.ts) res.set('Cache-Control', 'private, max-age=86400')
 
     const libraryItemId = req.params.id
-    if (!libraryItemId) {
+    if (!isUUID(libraryItemId)) {
       return res.sendStatus(400)
     }
 
