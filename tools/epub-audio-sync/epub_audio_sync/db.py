@@ -2,13 +2,13 @@
 
 This module depends only on the Python standard library (``sqlite3``) so it —
 and the query interface built on it — works without the heavy alignment stack
-(aeneas/ebooklib) installed.
+(whisperx/ebooklib) installed.
 
 Char-offset semantics
 ---------------------
 A ``char_offset`` is an index into a book's *canonical text*: the normalized,
 newline-joined stream of sentences produced by :mod:`epub_audio_sync.epub_parser`
-and fed to Aeneas. Offsets are Python string (Unicode code point) positions, not
+and matched against the transcript. Offsets are Python string (Unicode code point) positions, not
 raw EPUB bytes and not UTF-16 code units. The canonical text is stored on the
 ``books`` row so any offset can be resolved back to the exact substring.
 """

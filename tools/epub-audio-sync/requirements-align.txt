@@ -1,14 +1,9 @@
-# Alignment dependencies — only needed to run the `sync` command.
+# Alignment dependencies, only needed for the `sync` command.
 #
-# Aeneas is a CPU-only forced aligner (MFCC + dynamic time warping); it does
-# NOT require a GPU. It does require system packages installed BEFORE pip:
-#
-#   Debian/Ubuntu:
-#     sudo apt-get install ffmpeg espeak espeak-data libespeak-dev \
-#         libespeak1 python3-dev build-essential
-#
-# numpy must be importable before `pip install aeneas` (aeneas builds a C
-# extension against it), so install it first.
+# WhisperX = Whisper speech recognition + wav2vec2 word timing. The transcript
+# is then matched to the EPUB text. This installs PyTorch (large download).
+# It works on CPU (about 7x real time with the "small" model on 4 cores), and a
+# GPU is considerably faster. Also needs ffmpeg on PATH. Models download on
+# first use. If downloads fail behind a proxy, try HF_HUB_DISABLE_XET=1.
 -r requirements.txt
-numpy>=1.24
-aeneas>=1.7.3
+whisperx>=3.1

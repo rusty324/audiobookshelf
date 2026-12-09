@@ -1,7 +1,7 @@
 """Lightweight data structures shared across the tool.
 
 These are plain dataclasses with no I/O so they can be imported anywhere
-(including in tests) without pulling in ebooklib, aeneas, or a database.
+(including in tests) without pulling in ebooklib, whisperx, or a database.
 """
 
 from __future__ import annotations
@@ -14,8 +14,8 @@ class TextFragment:
     """A single sentence extracted from the EPUB.
 
     ``char_start`` / ``char_end`` are offsets into the *canonical text* — the
-    normalized, newline-joined sentence stream that is written to Aeneas and
-    stored in the database. The half-open range ``[char_start, char_end)``
+    normalized, newline-joined sentence stream that the aligner matches
+    against and that is stored in the database. The half-open range ``[char_start, char_end)``
     slices exactly to ``text`` within that canonical string.
     """
 

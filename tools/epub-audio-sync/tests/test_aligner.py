@@ -2,9 +2,8 @@
 
 import random
 
-from epub_audio_sync.compare import compare_alignments
-from epub_audio_sync.models import SyncFragment, TextFragment
-from epub_audio_sync.whisperx_aligner import (
+from epub_audio_sync.models import TextFragment
+from epub_audio_sync.aligner import (
     TimedWord, load_words, match_fragments, match_tokens, save_words,
     tokenize, words_from_whisperx,
 )
@@ -136,19 +135,8 @@ def test_transcript_cache_roundtrip(tmp_path):
     assert load_words(p) == words
 
 
-def test_compare_alignments_reports_agreement():
-    a = [SyncFragment(0, 5, 1000, 2000), SyncFragment(6, 9, 3000, 4000),
-         SyncFragment(10, 12, 5000, 6000)]
-    b = [SyncFragment(0, 5, 1100, 2000), SyncFragment(6, 9, 9000, 9500)]
-    s = compare_alignments(a, b)
-    assert (s["fragments_a"], s["fragments_b"], s["fragments_common"]) == (3, 2, 2)
-    assert s["max_abs_ms"] == 6000
-    assert s["within_500ms"] == 0.5
-    assert compare_alignments(a, [])["fragments_common"] == 0
-
-
 def test_whole_segment_splitter_fallback():
-    from epub_audio_sync.whisperx_aligner import _WholeSegmentSplitter
+    from epub_audio_sync.aligner import _WholeSegmentSplitter
     sp = _WholeSegmentSplitter()
     assert sp.span_tokenize("One. Two.") == [(0, 9)]
     assert sp.span_tokenize("") == []
