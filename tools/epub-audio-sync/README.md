@@ -61,6 +61,29 @@ sudo apt-get install ffmpeg espeak espeak-data libespeak-dev libespeak1 \
 pip install -r requirements-align.txt
 ```
 
+## Alternative aligner: WhisperX (prototype)
+
+`--aligner whisperx` replaces Aeneas with speech recognition plus text matching:
+WhisperX transcribes the audio into word timestamps, then the transcript is
+matched to the EPUB words (unique 5-gram anchors, then `difflib` on the gaps) and
+each sentence takes the timing of the words it matched. Sentences the narrator
+skipped or changed end up untimed instead of throwing the alignment off.
+
+```bash
+pip install -r requirements-whisperx.txt          # installs PyTorch; needs ffmpeg
+python -m epub_audio_sync sync book.epub book.m4b --aligner whisperx \
+    --transcript-cache book.transcript.json       # reuse: skips transcription
+python -m epub_audio_sync compare book.epub book.m4b   # runs both, reports agreement
+```
+
+Status: the matcher, cache, CLI wiring and `compare` report are unit-tested
+(synthetic transcripts with skipped passages, ASR errors and a 100k-word book).
+The `whisperx` calls in `transcribe()` have **not been run**: no real book,
+model download or GPU was available when this was written. Known gaps: numerals
+("1984" vs "nineteen eighty-four") never match; the whole file is decoded into
+memory; no chunked/resumable transcription; model choice and CPU runtime are
+unmeasured. `compare` shows agreement between the two aligners, not accuracy.
+
 ## Usage
 
 Run as a module:
@@ -73,7 +96,8 @@ The database path defaults to `$SYNC_DB` or `./sync.db`.
 
 | Command | Description |
 | --- | --- |
-| `sync <epub_path> <audio_path> [--title T] [--language eng]` | Align and populate the DB; prints the new `book_id`. |
+| `sync <epub_path> <audio_path> [--title T] [--language eng] [--aligner aeneas\|whisperx]` | Align and populate the DB; prints the new `book_id`. |
+| `compare <epub_path> <audio_path>` | Run Aeneas and WhisperX on one book and print how closely their sentence start times agree. |
 | `lookup text <book_id> <char_offset>` | Print the audio timestamp (ms) for a character offset. |
 | `lookup audio <book_id> <timestamp_ms>` | Print the character offset for an audio timestamp. |
 | `position get <book_id>` | Print the last saved reading position. |

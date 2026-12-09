@@ -2,13 +2,14 @@
 
 Subcommands:
     sync <epub> <audio>                 run alignment and populate the database
+    compare <epub> <audio>              run Aeneas and WhisperX, report agreement
     lookup text  <book_id> <char>       print the audio timestamp (ms)
     lookup audio <book_id> <ms>         print the character offset
     position get <book_id>              print last saved position
     position set <book_id> <char> <ms>  save current position
 
 The heavy alignment module (``aligner``) is imported lazily inside the ``sync``
-handler only, so lookups and position commands work without aeneas installed.
+handler only, so lookups and position commands work without aeneas or whisperx installed.
 """
 
 from __future__ import annotations
@@ -40,8 +41,22 @@ def _build_parser() -> argparse.ArgumentParser:
     p_sync.add_argument("epub_path")
     p_sync.add_argument("audio_path")
     p_sync.add_argument("--title", default=None, help="Override the book title")
-    p_sync.add_argument("--language", default="eng", help="Aeneas task language (default: eng)")
+    p_sync.add_argument("--language", default="eng", help="Language, ISO 639-3 (default: eng)")
+    p_sync.add_argument(
+        "--aligner", choices=("aeneas", "whisperx"), default="aeneas",
+        help="Alignment backend (default: aeneas)",
+    )
+    _add_whisperx_args(p_sync)
     p_sync.set_defaults(func=_cmd_sync)
+
+    p_cmp = sub.add_parser(
+        "compare", help="Run both aligners on one book and report agreement"
+    )
+    p_cmp.add_argument("epub_path")
+    p_cmp.add_argument("audio_path")
+    p_cmp.add_argument("--language", default="eng", help="Language, ISO 639-3 (default: eng)")
+    _add_whisperx_args(p_cmp)
+    p_cmp.set_defaults(func=_cmd_compare)
 
     p_lookup = sub.add_parser("lookup", help="Look up a mapping in either direction")
     lookup_sub = p_lookup.add_subparsers(dest="direction", required=True)
@@ -68,6 +83,48 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _add_whisperx_args(p: argparse.ArgumentParser) -> None:
+    g = p.add_argument_group("whisperx options")
+    g.add_argument("--whisper-model", default="small",
+                   help="Whisper model size (default: small; GPU users: large-v3)")
+    g.add_argument("--device", default="cpu", help="cpu or cuda (default: cpu)")
+    g.add_argument("--compute-type", default="int8",
+                   help="int8 on CPU, float16 on GPU (default: int8)")
+    g.add_argument("--min-coverage", type=float, default=0.5,
+                   help="Fraction of a sentence's words that must match the "
+                        "transcript for it to be timed (default: 0.5)")
+    g.add_argument("--transcript-cache", default=None, metavar="JSON",
+                   help="Reuse/save the transcript here; skips the slow "
+                        "transcription step on later runs")
+
+
+def _run_whisperx(args, fragments):
+    from .whisperx_aligner import align as whisperx_align
+
+    return whisperx_align(
+        fragments, args.audio_path, language=args.language,
+        model_name=args.whisper_model, device=args.device,
+        compute_type=args.compute_type, min_coverage=args.min_coverage,
+        transcript_cache=args.transcript_cache,
+    )
+
+
+def _cmd_compare(args) -> int:
+    from .aligner import align as aeneas_align
+    from .compare import compare_alignments, format_report
+
+    _, fragments, _ = parse_epub(args.epub_path, language=to_iso2(args.language))
+    if not fragments:
+        print("No text fragments extracted from EPUB.", file=sys.stderr)
+        return 1
+    aeneas_rows = aeneas_align(fragments, args.audio_path, language=args.language)
+    whisperx_rows = _run_whisperx(args, fragments)
+    print(format_report(
+        compare_alignments(aeneas_rows, whisperx_rows), "aeneas", "whisperx"
+    ))
+    return 0
+
+
 def _cmd_sync(args) -> int:
     conn = db.connect(args.db_path)
     try:
@@ -79,10 +136,13 @@ def _cmd_sync(args) -> int:
             return 1
         title = args.title or title
 
-        # Lazy import: aeneas is only needed here.
-        from .aligner import align
+        # Lazy imports: the heavy backends are only needed here.
+        if args.aligner == "whisperx":
+            sync_fragments = _run_whisperx(args, fragments)
+        else:
+            from .aligner import align
 
-        sync_fragments = align(fragments, args.audio_path, language=args.language)
+            sync_fragments = align(fragments, args.audio_path, language=args.language)
         if not sync_fragments:
             print("Alignment produced no usable fragments.", file=sys.stderr)
             return 1
@@ -176,9 +236,10 @@ def main(argv: Optional[list] = None) -> int:
     try:
         return args.func(args)
     except ImportError as exc:
-        # Most likely aeneas (or a system dep) is missing for `sync`.
-        print(f"Missing dependency: {exc}. "
-              f"Install alignment deps: pip install -r requirements-align.txt",
+        # Most likely an alignment backend (or a system dep) is missing.
+        print(f"Missing dependency: {exc}. Install alignment deps: "
+              f"pip install -r requirements-align.txt (aeneas) or "
+              f"requirements-whisperx.txt (whisperx)",
               file=sys.stderr)
         return 1
     except Exception as exc:
