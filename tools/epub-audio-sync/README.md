@@ -1,9 +1,10 @@
 # epub-audio-sync
 
 A standalone Python CLI that synchronizes an EPUB ebook with its audiobook —
-like Amazon's Whispersync. It force-aligns the ebook text to the narration and
-lets you map any character position in the text to a timestamp in the audio (and
-back), so you can switch between reading and listening without losing your place.
+like Amazon's Whispersync. It transcribes the narration, matches the transcript
+to the ebook text, and lets you map any character position in the text to a
+timestamp in the audio (and back), so you can switch between reading and
+listening without losing your place.
 
 This tool is self-contained under `tools/epub-audio-sync/` and shares nothing
 with the surrounding audiobookshelf (Node.js) codebase.
@@ -13,8 +14,10 @@ with the surrounding audiobookshelf (Node.js) codebase.
 ```
 EPUB ──ebooklib+BeautifulSoup──▶ sentences (with char offsets)
                                         │
+audio ──WhisperX (Whisper + wav2vec2)──▶ words with timestamps
+                                        │
                                         ▼
-                        Aeneas forced alignment (CPU, DTW)
+              match transcript words to EPUB words (anchored diff)
                                         │
                                         ▼
                  char range ↔ audio time range  ──▶  SQLite
@@ -27,11 +30,15 @@ EPUB ──ebooklib+BeautifulSoup──▶ sentences (with char offsets)
    sentences with [`pysbd`](https://github.com/nipunsadvilkar/pySBD).
 2. **Track offsets**: sentences are joined with newlines into a *canonical text*;
    each sentence records its `[char_start, char_end)` range in that text.
-3. **Align** the canonical text against the audiobook with
-   [Aeneas](https://github.com/readbeyond/aeneas) via `ExecuteTask` (no CLI
-   shell-out). Aeneas is CPU-only — no GPU required.
-4. **Store** each fragment's char range ↔ audio time range (ms) in SQLite. The
-   raw SMIL is never persisted; only the derived numeric ranges are.
+3. **Transcribe** the audio with [WhisperX](https://github.com/m-bain/whisperX):
+   Whisper speech recognition plus wav2vec2 word-level timing.
+4. **Match** the transcript to the EPUB words: find word 5-grams that occur once
+   in both texts (anchors), keep the longest in-order chain, then diff only the
+   gaps with `difflib`. Each sentence takes the timing of the words it matched.
+   A sentence needs at least half its words matched (`--min-coverage`) to be
+   timed; sentences the narrator skipped or changed are left untimed instead of
+   throwing the rest of the alignment off.
+5. **Store** each sentence's char range ↔ audio time range (ms) in SQLite.
 
 ### What a `char_offset` means
 
@@ -52,29 +59,20 @@ cd tools/epub-audio-sync
 pip install -r requirements.txt
 ```
 
-Alignment (only needed for `sync`) also needs Aeneas and its system packages:
+Alignment (only needed for `sync`) also needs WhisperX, which installs PyTorch
+(a large download), and `ffmpeg` on the PATH. A GPU is faster but not required.
 
 ```bash
-# Debian/Ubuntu
-sudo apt-get install ffmpeg espeak espeak-data libespeak-dev libespeak1 \
-    python3-dev build-essential
 pip install -r requirements-align.txt
+python -m epub_audio_sync sync book.epub book.m4b \
+    --transcript-cache book.transcript.json   # reuse: skips transcription
 ```
 
-## Alternative aligner: WhisperX (prototype)
+Options: `--whisper-model` (default `small`; `large-v3` on a GPU), `--device`
+(`cpu`/`cuda`), `--compute-type` (`int8` on CPU, `float16` on GPU),
+`--min-coverage`, `--language`.
 
-`--aligner whisperx` replaces Aeneas with speech recognition plus text matching:
-WhisperX transcribes the audio into word timestamps, then the transcript is
-matched to the EPUB words (unique 5-gram anchors, then `difflib` on the gaps) and
-each sentence takes the timing of the words it matched. Sentences the narrator
-skipped or changed end up untimed instead of throwing the alignment off.
-
-```bash
-pip install -r requirements-whisperx.txt          # installs PyTorch; needs ffmpeg
-python -m epub_audio_sync sync book.epub book.m4b --aligner whisperx \
-    --transcript-cache book.transcript.json       # reuse: skips transcription
-python -m epub_audio_sync compare book.epub book.m4b   # runs both, reports agreement
-```
+## Measured results
 
 Measured on one book (*All Systems Red*, 198 min, 31.8k words, 1,970 sentences;
 CPU only, 4 cores, WhisperX `small` int8):
@@ -85,23 +83,29 @@ CPU only, 4 cores, WhisperX `small` int8):
 | Sentences timed | 1,939 of 1,970 (98.4%); 5 untimed sentences fall inside the covered range (all 3-word sentences like "Ratthi sighed."), 26 lie before the first / after the last timed one (not inspected; probably front and back matter) |
 | Matching step | 0.13 s |
 | Transcript cache | 1.8 MB JSON (320 KB gzipped), about 59 bytes per word |
-| Aeneas, whole book as one task | 67 s, but drifts: within 1 s for the first ~25 min, 75 s off at 25%, 3-4 min off from the midpoint to the end |
 
-A spot check of an Aeneas-placed sentence late in the book found the audio at
-that time was a passage from earlier in the book, so the drift is Aeneas's, not
-WhisperX's. The audio's spoken intro ("This is Audible...", 31 s) is not in the
-EPUB; WhisperX skips it, Aeneas pins the first sentence to 0 s. Aeneas may do
-better if the book is split into chapters first; the tool does not do that.
-Accuracy of the WhisperX word times themselves was only spot-checked against the
-transcript text, not against a hand-timed reference, and it is one book.
+Accuracy of the word times was only spot-checked against the transcript text,
+not against a hand-timed reference, and this is one book. Only the `small` model
+on CPU has been tried.
 
 Known gaps: numerals ("1984" vs "nineteen eighty-four") never match; the whole
-file is decoded into memory; transcription is not chunked or resumable; only the
-`small` model on CPU has been tried. `compare` shows agreement between the two
-aligners, not accuracy.
+file is decoded into memory; transcription is not chunked or resumable.
 
-Environment notes: Aeneas would not install on Python 3.13 (use 3.11).
-`whisperx` needs NLTK Punkt data for sentence splitting; when it cannot be
+### Why not Aeneas
+
+This tool originally used Aeneas (TTS + DTW forced alignment) and it was removed
+after a comparison on the same book. Run as one task over the whole 198-minute
+audiobook it took 67 s but drifted: within 1 s for the first ~25 min, 75 s off at
+25%, and 3-4 min off from the midpoint to the end. A spot check showed the audio
+at an Aeneas-placed late sentence was a passage from much earlier in the book.
+It also pinned the first sentence to 0 s because the audio opens with a 31 s
+spoken Audible intro that is not in the EPUB, which WhisperX skips. When given
+only the matching text for a 10-minute clip, the two agreed closely (median start
+difference 60 ms), so the problem is mismatch between audio and text, which real
+audiobook/ebook pairs always have. Splitting the book into chapters first might
+have helped Aeneas; that was not tried.
+
+Environment notes: `whisperx` needs NLTK Punkt data for sentence splitting; when it cannot be
 loaded (offline, or NLTK 3.10 refusing it) `transcribe()` falls back to treating
 each segment as one sentence, which does not change word times. If model
 downloads fail behind a proxy, try `HF_HUB_DISABLE_XET=1`.
@@ -118,8 +122,7 @@ The database path defaults to `$SYNC_DB` or `./sync.db`.
 
 | Command | Description |
 | --- | --- |
-| `sync <epub_path> <audio_path> [--title T] [--language eng] [--aligner aeneas\|whisperx]` | Align and populate the DB; prints the new `book_id`. |
-| `compare <epub_path> <audio_path>` | Run Aeneas and WhisperX on one book and print how closely their sentence start times agree. |
+| `sync <epub_path> <audio_path> [--title T] [--language eng] [--transcript-cache JSON]` | Align and populate the DB; prints the new `book_id`. |
 | `lookup text <book_id> <char_offset>` | Print the audio timestamp (ms) for a character offset. |
 | `lookup audio <book_id> <timestamp_ms>` | Print the character offset for an audio timestamp. |
 | `position get <book_id>` | Print the last saved reading position. |
@@ -144,7 +147,7 @@ to stderr. Exit code is `1` when there is no mapping / book / saved position.
   return the nearest fragment boundary rather than failing.
 - **Overlaps** and zero/negative-duration fragments from alignment are repaired
   (clamped or dropped) with logged warnings — the tool never crashes on messy
-  Aeneas output.
+  alignment output.
 - Re-running `sync` on the same EPUB updates the existing book row and replaces
   its sync map (idempotent).
 
@@ -156,5 +159,6 @@ python -m pytest
 ```
 
 The test suite covers the schema, both query directions (including gap and
-overlap handling), the char-offset invariant, and the SMIL parser — all without
-requiring Aeneas or a real audio file.
+overlap handling), the char-offset invariant, and the transcript-to-EPUB matcher
+(synthetic transcripts with skipped passages and recognition errors) — all
+without requiring WhisperX or a real audio file.

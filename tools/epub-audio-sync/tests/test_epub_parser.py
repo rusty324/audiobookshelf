@@ -1,14 +1,9 @@
-import os
-
 from epub_audio_sync.epub_parser import (
     build_fragments,
     normalize_whitespace,
     split_sentences,
     to_iso2,
 )
-from epub_audio_sync.aligner import _clip_to_ms, parse_smil
-
-FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
 
 
 def test_build_fragments_offset_invariant():
@@ -61,15 +56,3 @@ def test_split_sentences_unsupported_language_falls_back():
     # instead of raising.
     sentences = split_sentences("One sentence. Another one.", language="xx")
     assert sentences == ["One sentence.", "Another one."]
-
-
-def test_clip_to_ms_formats():
-    assert _clip_to_ms("12.340s") == 12340
-    assert _clip_to_ms("12.340") == 12340
-    assert _clip_to_ms("00:00:12.340") == 12340
-    assert _clip_to_ms("00:01:02.500") == 62500
-
-
-def test_parse_smil_fixture():
-    rows = parse_smil(os.path.join(FIXTURES, "sample.smil"))
-    assert rows == [(0, 3240), (3240, 7500), (7500, 12000)]

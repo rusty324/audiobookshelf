@@ -1,6 +1,0 @@
-# Alternative alignment backend: WhisperX (Whisper ASR + wav2vec2 word timing)
-# plus text matching. Installs PyTorch (large download). Works on CPU, but a
-# GPU makes transcription several times to tens of times faster.
-# Also needs ffmpeg on PATH. Models download on first use.
--r requirements.txt
-whisperx>=3.1

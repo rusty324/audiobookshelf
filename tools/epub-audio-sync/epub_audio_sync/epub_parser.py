@@ -5,8 +5,8 @@ returned by :func:`build_fragments` must satisfy, for every fragment ``f``::
 
     canonical_text[f.char_start:f.char_end] == f.text
 
-That canonical text is exactly what we write to Aeneas (one sentence per line)
-and what we persist in the database, so the character offsets stored in
+That canonical text is exactly what the aligner matches against (one sentence
+per line) and what we persist in the database, so the character offsets stored in
 ``sync_map`` are meaningful against it.
 """
 
@@ -27,7 +27,7 @@ log = logging.getLogger(__name__)
 _FALLBACK_SENT_RE = re.compile(r'(?<=[.!?])\s+(?=[\"\'\(\[]?[A-Z0-9])')
 _WHITESPACE_RE = re.compile(r"\s+")
 
-# Aeneas takes ISO 639-3 language codes ("eng"); pysbd takes ISO 639-1 ("en").
+# The CLI takes ISO 639-3 language codes ("eng"); pysbd and Whisper take ISO 639-1 ("en").
 _ISO3_TO_ISO2 = {
     "eng": "en", "deu": "de", "ger": "de", "fra": "fr", "fre": "fr",
     "ita": "it", "spa": "es", "por": "pt", "nld": "nl", "dut": "nl",
@@ -40,7 +40,7 @@ _ISO3_TO_ISO2 = {
 
 
 def to_iso2(code: str) -> str:
-    """Map an Aeneas/ISO 639-3 language code to a 2-letter code for pysbd.
+    """Map an ISO 639-3 language code to a 2-letter code for pysbd and Whisper.
 
     Unknown codes fall back to "en"; :func:`split_sentences` degrades further
     if pysbd does not support the resulting language.
@@ -58,8 +58,8 @@ def sha256(text: str) -> str:
 def normalize_whitespace(text: str) -> str:
     """Collapse all whitespace runs to single spaces and strip the ends.
 
-    Applied before offset computation so offsets match the exact text handed to
-    Aeneas.
+    Applied before offset computation so offsets match the exact text the aligner
+    sees.
     """
     return _WHITESPACE_RE.sub(" ", text).strip()
 
@@ -97,15 +97,15 @@ def split_sentences(text: str, language: str = "en") -> List[str]:
 def build_fragments(sentences: List[str]) -> Tuple[str, List[TextFragment]]:
     """Turn an ordered list of sentences into fragments + canonical text.
 
-    Fragments are joined with ``"\\n"`` (one per line, as Aeneas expects for
-    ``is_text_type=plain``); the ``+1`` per fragment in the running cursor
+    Fragments are joined with ``"\\n"`` (one per line, which keeps the text
+    readable and easy to diff); the ``+1`` per fragment in the running cursor
     accounts for that separator so the slice invariant holds exactly.
     """
     fragments: List[TextFragment] = []
     parts: List[str] = []
     cursor = 0
     for sentence in sentences:
-        # Fragments must be single-line for Aeneas plain text; normalization
+        # Fragments must be single-line; normalization
         # already removed newlines, but guard anyway.
         sentence = sentence.replace("\n", " ")
         start = cursor

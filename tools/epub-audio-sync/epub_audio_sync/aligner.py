@@ -1,123 +1,280 @@
-"""Forced alignment via Aeneas and mapping into the SQLite schema.
+"""Alignment via speech recognition (WhisperX) plus text matching.
 
-Aeneas (``aeneas.executetask.ExecuteTask``) is imported lazily inside
-:func:`align` so that the rest of the tool — the query interface, position
-commands, and the test suite — runs without the heavy native alignment stack
-(aeneas/numpy/espeak/ffmpeg) installed.
+The aligner *listens* to the audio instead of forcing the known text onto it:
 
-Timings are read directly from Aeneas' in-memory sync map for precision; a
-stdlib SMIL parser is kept as a fallback and is unit-tested independently. Only
-the derived numeric ranges are stored — raw SMIL is never persisted.
+1. :func:`transcribe` runs WhisperX (Whisper ASR + wav2vec2 word alignment) and
+   returns word-level timestamps. ``whisperx`` is imported lazily, so the rest
+   of the tool and the test suite work without torch installed.
+2. :func:`match_fragments` aligns the transcript's word sequence against the
+   EPUB's word sequence and gives every EPUB sentence the timestamps of the
+   transcript words it matched. This step is pure Python and unit-tested.
+
+Because matching tolerates differences, sentences the narrator skipped, added
+or read differently simply end up with no timing (a gap) instead of dragging the
+rest of the alignment off course. (Forced aligners such as Aeneas, which this
+tool used earlier, drift on real audiobook/ebook pairs: see the README.)
+
+Matching strategy (keeps the cost near-linear on book-length input):
+
+* Find word 5-grams that occur exactly once in both texts ("anchors").
+* Keep the longest chain of anchors that is in order in both texts (LIS).
+* Diff only the gaps between anchors with :class:`difflib.SequenceMatcher`.
 """
 
 from __future__ import annotations
 
+import bisect
+import json
 import logging
 import os
-import tempfile
-import xml.etree.ElementTree as ET
-from typing import List, Optional
+import re
+from dataclasses import asdict, dataclass
+from difflib import SequenceMatcher
+from typing import Dict, List, Optional, Sequence, Tuple
 
+from .epub_parser import to_iso2
 from .models import SyncFragment, TextFragment
 
 log = logging.getLogger(__name__)
 
+_TOKEN_RE = re.compile(r"[^\W_]+(?:['’][^\W_]+)*", re.UNICODE)
 
-def _time_value_to_ms(value) -> int:
-    """Convert an Aeneas ``TimeValue`` (Decimal seconds) to integer ms."""
-    return int(round(float(value) * 1000))
+ANCHOR_N = 5
+# Largest gap (len_a * len_b) handed to SequenceMatcher; bigger gaps are left
+# unmatched rather than risking minutes of quadratic diffing.
+MAX_GAP_CELLS = 4_000_000
 
 
-def _clip_to_ms(clip: Optional[str]) -> int:
-    """Parse a SMIL clip value into milliseconds.
+@dataclass(frozen=True)
+class TimedWord:
+    """One recognized word with its audio time range in milliseconds."""
 
-    Handles bare seconds ("12.340"), the "s" suffix ("12.340s"), and clock
-    format ("00:00:12.340").
+    text: str
+    start_ms: int
+    end_ms: int
+
+
+def tokenize(text: str) -> List[str]:
+    """Lowercase word tokens; apostrophes normalized, punctuation dropped."""
+    return [m.group().lower().replace("’", "'") for m in _TOKEN_RE.finditer(text)]
+
+
+# --------------------------------------------------------------------------
+# Transcription (needs whisperx)
+# --------------------------------------------------------------------------
+
+class _WholeSegmentSplitter:
+    """Stand-in for NLTK's Punkt splitter: treats each segment as one sentence."""
+
+    def span_tokenize(self, text: str):
+        return [(0, len(text))] if text else []
+
+
+def _ensure_sentence_splitter() -> None:
+    """Work around WhisperX failing when NLTK's Punkt data is unusable.
+
+    ``whisperx.align`` loads a Punkt sentence splitter only to subdivide
+    segments. It breaks if the data cannot be downloaded (offline/firewalled
+    hosts) or if the installed NLTK refuses to load it ("Security Violation").
+    We only consume word timestamps, so when loading fails we substitute a
+    splitter that returns each segment whole. Word timings are unaffected.
     """
-    if clip is None:
-        raise ValueError("missing clip value")
-    clip = clip.strip()
-    if clip.endswith("s") and ":" not in clip:
-        clip = clip[:-1]
-    if ":" in clip:
-        parts = [float(p) for p in clip.split(":")]
-        seconds = 0.0
-        for p in parts:
-            seconds = seconds * 60 + p
-        return int(round(seconds * 1000))
-    return int(round(float(clip) * 1000))
+    import whisperx.alignment as wa
+
+    try:
+        wa.nltk_load("tokenizers/punkt_tab/english.pickle")
+    except Exception as exc:
+        log.warning("NLTK Punkt unavailable (%s); using whole-segment splitter",
+                    type(exc).__name__)
+        wa.nltk_load = lambda *_a, **_k: _WholeSegmentSplitter()
 
 
-def parse_smil(smil_path: str) -> List[tuple]:
-    """Parse an Aeneas SMIL file into ordered ``(begin_ms, end_ms)`` tuples.
+def transcribe(
+    audio_path: str,
+    language: str = "eng",
+    model_name: str = "small",
+    device: str = "cpu",
+    compute_type: str = "int8",
+    batch_size: int = 8,
+) -> List[TimedWord]:
+    """Transcribe ``audio_path`` into word-level timestamps with WhisperX.
 
-    Namespace-agnostic (matches local tag names) to survive the SMIL / EPUB
-    media-overlay namespaces Aeneas emits. Used as a fallback when the
-    in-memory sync map is unavailable, and exercised directly in tests.
+    Defaults target CPU. On a GPU use ``device="cuda"``,
+    ``compute_type="float16"`` and a larger model. The whole file is decoded
+    to 16 kHz float32 in memory (~2.3 GB for a 10 hour book).
     """
-    tree = ET.parse(smil_path)
-    result: List[tuple] = []
-    for elem in tree.iter():
-        if elem.tag.rsplit("}", 1)[-1] != "par":
+    import whisperx  # lazy: pulls in torch
+
+    lang = to_iso2(language)
+    log.info("Loading WhisperX model %r on %s (%s)", model_name, device, compute_type)
+    model = whisperx.load_model(model_name, device, compute_type=compute_type,
+                                language=lang)
+    audio = whisperx.load_audio(audio_path)
+    log.info("Transcribing %.1f minutes of audio...", len(audio) / 16000 / 60)
+    result = model.transcribe(audio, batch_size=batch_size, language=lang)
+
+    log.info("Aligning words (wav2vec2)...")
+    _ensure_sentence_splitter()
+    align_model, metadata = whisperx.load_align_model(language_code=lang,
+                                                      device=device)
+    aligned = whisperx.align(result["segments"], align_model, metadata, audio,
+                             device, return_char_alignments=False)
+    return words_from_whisperx(aligned.get("segments", []))
+
+
+def words_from_whisperx(segments: Sequence[dict]) -> List[TimedWord]:
+    """Flatten WhisperX segments to :class:`TimedWord`.
+
+    WhisperX omits ``start``/``end`` on words it could not align (typically
+    numerals and symbols); those are skipped here and simply do not anchor.
+    """
+    words: List[TimedWord] = []
+    for seg in segments:
+        for w in seg.get("words", []):
+            if "start" not in w or "end" not in w or not w.get("word"):
+                continue
+            words.append(TimedWord(
+                text=w["word"],
+                start_ms=int(round(float(w["start"]) * 1000)),
+                end_ms=int(round(float(w["end"]) * 1000)),
+            ))
+    return words
+
+
+def save_words(words: Sequence[TimedWord], path: str) -> None:
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump([asdict(w) for w in words], fh)
+
+
+def load_words(path: str) -> List[TimedWord]:
+    with open(path, encoding="utf-8") as fh:
+        return [TimedWord(**d) for d in json.load(fh)]
+
+
+# --------------------------------------------------------------------------
+# Matching (pure Python)
+# --------------------------------------------------------------------------
+
+def _longest_increasing(pairs: List[Tuple[int, int]]) -> List[Tuple[int, int]]:
+    """Longest chain of ``(b, a)`` pairs strictly increasing in both fields.
+
+    ``pairs`` must be sorted by ``b`` and have distinct ``b`` values.
+    """
+    tails: List[int] = []        # smallest tail `a` for each chain length
+    tail_idx: List[int] = []     # index into pairs of that tail
+    prev = [-1] * len(pairs)
+    for i, (_, a) in enumerate(pairs):
+        pos = bisect.bisect_left(tails, a)
+        if pos == len(tails):
+            tails.append(a)
+            tail_idx.append(i)
+        else:
+            tails[pos] = a
+            tail_idx[pos] = i
+        prev[i] = tail_idx[pos - 1] if pos > 0 else -1
+    chain: List[Tuple[int, int]] = []
+    i = tail_idx[-1] if tail_idx else -1
+    while i != -1:
+        chain.append(pairs[i])
+        i = prev[i]
+    chain.reverse()
+    return chain
+
+
+def _anchors(b: Sequence[str], a: Sequence[str], n: int) -> List[Tuple[int, int]]:
+    """In-order ``(b_pos, a_pos)`` starts of n-grams unique in both texts."""
+    if len(b) < n or len(a) < n:
+        return []
+
+    def counts(seq):
+        seen: Dict[tuple, List[int]] = {}
+        for i in range(len(seq) - n + 1):
+            seen.setdefault(tuple(seq[i:i + n]), []).append(i)
+        return seen
+
+    b_grams, a_grams = counts(b), counts(a)
+    pairs = [
+        (pos[0], a_grams[g][0])
+        for g, pos in b_grams.items()
+        if len(pos) == 1 and len(a_grams.get(g, ())) == 1
+    ]
+    pairs.sort()
+    return _longest_increasing(pairs)
+
+
+def match_tokens(b: Sequence[str], a: Sequence[str],
+                 anchor_n: int = ANCHOR_N) -> List[Tuple[int, int]]:
+    """Return monotone ``(b_index, a_index)`` pairs of equal tokens."""
+    matches: List[Tuple[int, int]] = []
+
+    def diff_gap(b0: int, b1: int, a0: int, a1: int) -> None:
+        if b1 <= b0 or a1 <= a0:
+            return
+        if (b1 - b0) * (a1 - a0) > MAX_GAP_CELLS:
+            log.warning("Skipping oversized gap (%d book words x %d audio words)",
+                        b1 - b0, a1 - a0)
+            return
+        sm = SequenceMatcher(None, b[b0:b1], a[a0:a1], autojunk=False)
+        for blk in sm.get_matching_blocks():
+            for k in range(blk.size):
+                matches.append((b0 + blk.a + k, a0 + blk.b + k))
+
+    bc = ac = 0  # first book/audio index not yet covered
+    for bp, ap in _anchors(b, a, anchor_n):
+        # Overlapping anchors: only take the part past what is already covered.
+        skip = max(0, bc - bp, ac - ap)
+        if skip >= anchor_n:
             continue
-        audio = next(
-            (c for c in elem.iter() if c.tag.rsplit("}", 1)[-1] == "audio"),
-            None,
-        )
-        if audio is None:
-            continue
-        result.append(
-            (_clip_to_ms(audio.get("clipBegin")), _clip_to_ms(audio.get("clipEnd")))
-        )
-    return result
+        if skip == 0:
+            diff_gap(bc, bp, ac, ap)
+        for k in range(skip, anchor_n):
+            matches.append((bp + k, ap + k))
+        bc, ac = bp + anchor_n, ap + anchor_n
+    diff_gap(bc, len(b), ac, len(a))
+    return matches
 
 
-def _read_in_memory(task) -> Optional[List[tuple]]:
-    """Read ``(begin_ms, end_ms)`` from Aeneas' in-memory sync map, or None."""
-    try:
-        from aeneas.syncmap import SyncMapFragment
-    except Exception:  # pragma: no cover
-        SyncMapFragment = None
-
-    leaves = None
-    try:
-        if SyncMapFragment is not None and hasattr(task, "sync_map_leaves"):
-            leaves = task.sync_map_leaves(SyncMapFragment.REGULAR)
-    except Exception:  # pragma: no cover
-        leaves = None
-    if not leaves:
-        try:
-            leaves = [
-                leaf for leaf in (task.sync_map_leaves() or [])
-                if getattr(leaf, "is_regular", True)
-            ]
-        except Exception:  # pragma: no cover
-            return None
-    if not leaves:
-        return None
-    return [(_time_value_to_ms(l.begin), _time_value_to_ms(l.end)) for l in leaves]
-
-
-def _zip_to_fragments(
-    text_fragments: List[TextFragment], timings: List[tuple]
+def match_fragments(
+    text_fragments: Sequence[TextFragment],
+    words: Sequence[TimedWord],
+    min_coverage: float = 0.5,
 ) -> List[SyncFragment]:
-    """Join text fragments to their aligned timings positionally."""
-    if len(timings) != len(text_fragments):
-        log.warning(
-            "Alignment produced %d timings for %d text fragments; "
-            "zipping to the shorter length",
-            len(timings), len(text_fragments),
-        )
+    """Give each EPUB sentence the timing of the transcript words it matched.
+
+    A sentence is kept only if at least ``min_coverage`` of its words matched;
+    otherwise it is left without timing (a gap), which the query layer bridges
+    with nearest-fragment lookup.
+    """
+    book_tokens: List[str] = []
+    frag_ranges: List[Tuple[int, int]] = []
+    for tf in text_fragments:
+        start = len(book_tokens)
+        book_tokens.extend(tokenize(tf.text))
+        frag_ranges.append((start, len(book_tokens)))
+
+    audio_tokens: List[str] = []
+    audio_times: List[Tuple[int, int]] = []
+    for w in words:
+        for tok in tokenize(w.text):
+            audio_tokens.append(tok)
+            audio_times.append((w.start_ms, w.end_ms))
+
+    matched: Dict[int, int] = dict(match_tokens(book_tokens, audio_tokens))
+    log.info("Matched %d of %d book words (%d transcript words)",
+             len(matched), len(book_tokens), len(audio_tokens))
+
     rows: List[SyncFragment] = []
-    for tf, (begin_ms, end_ms) in zip(text_fragments, timings):
-        rows.append(
-            SyncFragment(
-                char_offset_start=tf.char_start,
-                char_offset_end=tf.char_end,
-                audio_start_ms=begin_ms,
-                audio_end_ms=end_ms,
-            )
-        )
+    for tf, (t0, t1) in zip(text_fragments, frag_ranges):
+        total = t1 - t0
+        hits = [matched[i] for i in range(t0, t1) if i in matched]
+        if total == 0 or not hits or len(hits) / total < min_coverage:
+            continue
+        rows.append(SyncFragment(
+            char_offset_start=tf.char_start,
+            char_offset_end=tf.char_end,
+            audio_start_ms=audio_times[hits[0]][0],
+            audio_end_ms=audio_times[hits[-1]][1],
+        ))
     return rows
 
 
@@ -170,53 +327,24 @@ def align(
     text_fragments: List[TextFragment],
     audio_path: str,
     language: str = "eng",
+    model_name: str = "small",
+    device: str = "cpu",
+    compute_type: str = "int8",
+    min_coverage: float = 0.5,
+    transcript_cache: Optional[str] = None,
 ) -> List[SyncFragment]:
-    """Force-align text fragments against the audio file using Aeneas.
+    """Transcribe with WhisperX and match to the EPUB text.
 
-    Returns sanitized :class:`SyncFragment` rows ready for the database.
+    If ``transcript_cache`` names an existing JSON file it is used instead of
+    transcribing again (transcription is the slow step; matching takes
+    seconds). Otherwise the transcript is written there after transcribing.
     """
-    from aeneas.executetask import ExecuteTask
-    from aeneas.task import Task
-
-    audio_abs = os.path.abspath(audio_path)
-    # The ref is cosmetic SMIL metadata, but "|" would corrupt the aeneas
-    # config string, so strip it from the filename.
-    audio_ref = os.path.basename(audio_abs).replace("|", "_")
-    config_string = (
-        f"task_language={language}|"
-        "is_text_type=plain|"
-        "os_task_file_format=smil|"
-        "os_task_file_smil_page_ref=book.xhtml|"
-        f"os_task_file_smil_audio_ref={audio_ref}"
-    )
-
-    with tempfile.TemporaryDirectory() as tmp:
-        text_path = os.path.join(tmp, "fragments.txt")
-        with open(text_path, "w", encoding="utf-8") as fh:
-            fh.write("\n".join(tf.text.replace("\n", " ") for tf in text_fragments))
-
-        task = Task(config_string=config_string)
-        task.audio_file_path_absolute = audio_abs
-        task.text_file_path_absolute = os.path.abspath(text_path)
-
-        smil_path = os.path.join(tmp, "sync.smil")
-        task.sync_map_file_path_absolute = smil_path
-
-        log.info("Running Aeneas forced alignment (%d fragments)...",
-                 len(text_fragments))
-        ExecuteTask(task).execute()
-
-        # Still produce a SMIL sync map file (satisfies "produce a SMIL-format
-        # sync map"); it is not our primary timing source.
-        try:
-            task.output_sync_map_file()
-        except Exception:  # pragma: no cover
-            log.warning("Could not write SMIL output file", exc_info=True)
-
-        timings = _read_in_memory(task)
-        if timings is None:
-            log.warning("In-memory sync map unavailable; parsing SMIL file")
-            timings = parse_smil(smil_path)
-
-    rows = _zip_to_fragments(text_fragments, timings)
+    if transcript_cache and os.path.exists(transcript_cache):
+        log.info("Using cached transcript %s", transcript_cache)
+        words = load_words(transcript_cache)
+    else:
+        words = transcribe(audio_path, language, model_name, device, compute_type)
+        if transcript_cache:
+            save_words(words, transcript_cache)
+    rows = match_fragments(text_fragments, words, min_coverage)
     return sanitize_fragments(rows)
