@@ -76,13 +76,35 @@ python -m epub_audio_sync sync book.epub book.m4b --aligner whisperx \
 python -m epub_audio_sync compare book.epub book.m4b   # runs both, reports agreement
 ```
 
-Status: the matcher, cache, CLI wiring and `compare` report are unit-tested
-(synthetic transcripts with skipped passages, ASR errors and a 100k-word book).
-The `whisperx` calls in `transcribe()` have **not been run**: no real book,
-model download or GPU was available when this was written. Known gaps: numerals
-("1984" vs "nineteen eighty-four") never match; the whole file is decoded into
-memory; no chunked/resumable transcription; model choice and CPU runtime are
-unmeasured. `compare` shows agreement between the two aligners, not accuracy.
+Measured on one book (*All Systems Red*, 198 min, 31.8k words, 1,970 sentences;
+CPU only, 4 cores, WhisperX `small` int8):
+
+| | |
+|---|---|
+| Transcription | 28 min for the whole book (about 7x real time) |
+| Sentences timed | 1,939 of 1,970 (98.4%); 5 untimed sentences fall inside the covered range (all 3-word sentences like "Ratthi sighed."), 26 lie before the first / after the last timed one (not inspected; probably front and back matter) |
+| Matching step | 0.13 s |
+| Transcript cache | 1.8 MB JSON (320 KB gzipped), about 59 bytes per word |
+| Aeneas, whole book as one task | 67 s, but drifts: within 1 s for the first ~25 min, 75 s off at 25%, 3-4 min off from the midpoint to the end |
+
+A spot check of an Aeneas-placed sentence late in the book found the audio at
+that time was a passage from earlier in the book, so the drift is Aeneas's, not
+WhisperX's. The audio's spoken intro ("This is Audible...", 31 s) is not in the
+EPUB; WhisperX skips it, Aeneas pins the first sentence to 0 s. Aeneas may do
+better if the book is split into chapters first; the tool does not do that.
+Accuracy of the WhisperX word times themselves was only spot-checked against the
+transcript text, not against a hand-timed reference, and it is one book.
+
+Known gaps: numerals ("1984" vs "nineteen eighty-four") never match; the whole
+file is decoded into memory; transcription is not chunked or resumable; only the
+`small` model on CPU has been tried. `compare` shows agreement between the two
+aligners, not accuracy.
+
+Environment notes: Aeneas would not install on Python 3.13 (use 3.11).
+`whisperx` needs NLTK Punkt data for sentence splitting; when it cannot be
+loaded (offline, or NLTK 3.10 refusing it) `transcribe()` falls back to treating
+each segment as one sentence, which does not change word times. If model
+downloads fail behind a proxy, try `HF_HUB_DISABLE_XET=1`.
 
 ## Usage
 

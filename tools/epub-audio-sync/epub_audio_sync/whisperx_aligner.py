@@ -65,6 +65,32 @@ def tokenize(text: str) -> List[str]:
 # Transcription (needs whisperx)
 # --------------------------------------------------------------------------
 
+class _WholeSegmentSplitter:
+    """Stand-in for NLTK's Punkt splitter: treats each segment as one sentence."""
+
+    def span_tokenize(self, text: str):
+        return [(0, len(text))] if text else []
+
+
+def _ensure_sentence_splitter() -> None:
+    """Work around WhisperX failing when NLTK's Punkt data is unusable.
+
+    ``whisperx.align`` loads a Punkt sentence splitter only to subdivide
+    segments. It breaks if the data cannot be downloaded (offline/firewalled
+    hosts) or if the installed NLTK refuses to load it ("Security Violation").
+    We only consume word timestamps, so when loading fails we substitute a
+    splitter that returns each segment whole. Word timings are unaffected.
+    """
+    import whisperx.alignment as wa
+
+    try:
+        wa.nltk_load("tokenizers/punkt_tab/english.pickle")
+    except Exception as exc:
+        log.warning("NLTK Punkt unavailable (%s); using whole-segment splitter",
+                    type(exc).__name__)
+        wa.nltk_load = lambda *_a, **_k: _WholeSegmentSplitter()
+
+
 def transcribe(
     audio_path: str,
     language: str = "eng",
@@ -90,6 +116,7 @@ def transcribe(
     result = model.transcribe(audio, batch_size=batch_size, language=lang)
 
     log.info("Aligning words (wav2vec2)...")
+    _ensure_sentence_splitter()
     align_model, metadata = whisperx.load_align_model(language_code=lang,
                                                       device=device)
     aligned = whisperx.align(result["segments"], align_model, metadata, audio,
