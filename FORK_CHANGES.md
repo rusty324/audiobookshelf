@@ -362,7 +362,7 @@ Standalone Python 3.10+ tool at `tools/epub-audio-sync/` that force-aligns an EP
 
 - Pipeline: `epub_parser.py` (ebooklib + BeautifulSoup + pysbd) → `aligner.py` (Aeneas, CPU-only) → `db.py` (stdlib sqlite3) → `cli.py` (argparse).
 - Tests: `tools/epub-audio-sync/tests/` — 24 passing, runnable without the heavy Aeneas stack.
-- **WhisperX aligner (prototype):** `--aligner whisperx` and a `compare` command. WhisperX transcribes to word timestamps and `whisperx_aligner.match_fragments` matches them to the EPUB text, so skipped or altered passages are left untimed rather than misaligned. The matcher and CLI wiring are tested (35 tests total); the WhisperX transcription calls have never been run against a real book. See the tool's README.
+- **WhisperX aligner (prototype):** `--aligner whisperx` and a `compare` command. WhisperX transcribes to word timestamps and `whisperx_aligner.match_fragments` matches them to the EPUB text, so skipped or altered passages are left untimed rather than misaligned. The matcher and CLI wiring are tested (35 tests total); it has since been run on one real book (198 min): 98.4% of sentences timed in 28 min on CPU, while Aeneas run as a single whole-book task drifted by up to ~4 min. See the tool's README for the measurements and caveats.
 
 ---
 

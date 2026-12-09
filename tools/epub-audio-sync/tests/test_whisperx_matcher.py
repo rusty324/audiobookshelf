@@ -145,3 +145,10 @@ def test_compare_alignments_reports_agreement():
     assert s["max_abs_ms"] == 6000
     assert s["within_500ms"] == 0.5
     assert compare_alignments(a, [])["fragments_common"] == 0
+
+
+def test_whole_segment_splitter_fallback():
+    from epub_audio_sync.whisperx_aligner import _WholeSegmentSplitter
+    sp = _WholeSegmentSplitter()
+    assert sp.span_tokenize("One. Two.") == [(0, 9)]
+    assert sp.span_tokenize("") == []
