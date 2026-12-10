@@ -1,6 +1,6 @@
 # Integration plan: ebook ↔ audiobook sync in the server and React client
 
-Status: **proposal, not started.** Scope as agreed: the React client only (not the
+Status: **decisions made (see "Decisions"), implementation not started.** Scope as agreed: the React client only (not the
 Vue client), and **no follow mode** (no auto-scrolling or sentence highlighting
 while audio plays). Sync is by explicit jumps: *Listen from here* and
 *Read from here*.
@@ -36,19 +36,40 @@ Everything below the Python tool is new. All evidence so far is from one book.
    startTime })`, server actions in `src/app/actions/*` over `src/lib/api.ts`,
    `next-intl` strings with a hardcoded-string check (`pnpm check`).
 
-## Decision needed first: where does alignment run?
+## Where alignment runs: an in-server job (decided), and a packaging problem
 
-The aligner needs Python, PyTorch, ffmpeg, and model downloads (a few GB), and
-28 min of CPU for a 3-hour book. The server image is Node.
+Decision: generation is a **background job started from the UI and run by the
+server**, with progress in the existing Tasks UI (like the split and m4b-encode
+tools). An admin presses *Generate sync*; the server runs the aligner, validates
+the result, stores it, and the buttons appear.
 
-| Option | What it means | Cost |
-|---|---|---|
-| **A. External CLI + upload (recommended for v1)** | You run `epub_audio_sync` on any machine (GPU box, laptop); it uploads the result to the server via an API. The server only stores, validates and serves sync maps. | No PyTorch in the Docker image; the server work is small and fully testable. Generating is a manual step. |
-| B. Python sidecar inside the server image | The server shells out to the tool as a background `Task` with progress. | Image grows by gigabytes; CPU load on the NAS; Python/model packaging on every platform you ship. |
-| C. Separate worker container | Same code, own image, talks to the server API. | Extra deployment piece; best long-term if you want one-click generation. |
+**Finding that shapes how:** the server's runtime image is `node:24-alpine`
+(musl). WhisperX needs PyTorch, CTranslate2 and ONNX Runtime, and PyPI has **no
+musl wheels** for any of them (checked: `pip download torch|ctranslate2|onnxruntime
+--platform musllinux_1_2_x86_64` finds nothing). So the aligner cannot simply be
+`pip install`ed into today's image.
 
-A can grow into B or C later without changing the stored format or any client code.
-The rest of this plan assumes **A**.
+So the job runner is built to be **packaging-agnostic**: the server runs a
+configured command (`EPUB_SYNC_COMMAND`, e.g. a venv's `python -m epub_audio_sync`
+or any wrapper script) as a child process, reads JSON-lines progress from its
+stdout, can kill it to cancel, and imports the result file it writes. If the
+variable is unset the feature is off and the UI says why. How the command gets
+Python and the models is a deployment choice, to be settled separately:
+
+| Deployment | Notes |
+|---|---|
+| Non-Docker server | `pip install` into a venv and point `EPUB_SYNC_COMMAND` at it. Works today. |
+| Docker, glibc sibling image (e.g. a `-sync` tag on a Debian base) | One container, true "in-server". The whole server must be verified on glibc (including the `libnusqlite3` build, which the Dockerfile fetches as a musl binary). Image grows by gigabytes. |
+| Docker, companion container | `EPUB_SYNC_COMMAND` wraps a call into a second (glibc) container that mounts the same library and metadata volumes. Keeps the main image small. |
+
+The upload route stays too: it is how the job's result is stored, and it also lets
+you generate a map elsewhere (e.g. on a GPU machine) and upload it.
+
+Job behavior to design in: one alignment at a time (a queue, not parallel), CPU
+niceness, a timeout, cancel, models cached under the metadata path, and clear
+failure messages when Python/ffmpeg/models are missing. Long jobs on small NAS
+CPUs are the main practical risk (measured here: ~28 min for a 3.3 hour book on
+4 cores with the `small` model, not tested on NAS hardware).
 
 ## Data format (the part that must be right the first time)
 
@@ -86,11 +107,12 @@ file. `textSha256` and `ebookFileIno` let the UI say "this map is for a differen
 ebook file" if the ebook is replaced. The map is small: a similar row format measured about 68 KB raw / 22 KB
 gzipped for the test book (this exact format is not yet measured).
 
-**Multi-file audiobooks:** times are on the combined timeline, so the CLI must
-add each track's start offset (from ffprobe durations, in the server's track
-order). Not built yet, and the test book is a single m4b, so this is the least
-tested part of the plan. Include it in v1 only if your library has many
-multi-file books.
+**Multi-file audiobooks (in v1):** times are on the combined timeline, so the tool
+transcribes each audio file in the server's track order and adds each track's start
+offset (the server already knows track `startOffset`s; the CLI gets them as
+arguments, or from ffprobe durations when run by hand). Not built yet, and the
+test book is a single m4b, so this is the least tested part of the plan: a
+multi-file test book is needed before it can be called working.
 
 ## Phase 1: tool changes (`tools/epub-audio-sync`)
 
@@ -99,8 +121,11 @@ multi-file books.
 - Section/`href` and local non-whitespace offsets come from the same extractor as
   today; extend `epub_parser.py` to keep per-document text and hrefs (the
   concatenation it does now loses them).
-- `upload <book.json> --server URL --token T --item ID` (or `--export` then curl).
-- Multiple audio files, in order, with offsets (see above).
+- Machine-readable mode for the server's job runner: JSON-lines progress on stdout
+  (`stage`, `percent`), result written to a file, non-zero exit and a one-line
+  error on failure, clean exit on SIGTERM.
+- Multiple audio files, in order, with start offsets (see above).
+- `upload <book.json> --server URL --token T --item ID` for generating elsewhere.
 - Tests: format round-trip; section clipping; golden fixture produced from the
   test book's sentences (not the book itself; it cannot be committed).
 
@@ -108,13 +133,17 @@ multi-file books.
 
 - New model `EbookSyncMap` (table via `sequelize.sync()`; registered in
   `Database.buildModels()`).
+- `EbookSyncManager` (modeled on `SplitManager`): queue, child process, progress
+  into a `Task`, cancel, import and validate the result file, clear errors.
 - Routes (fork routes, same item-access middleware as `/items/:id/stories`):
   - `GET /api/items/:id/sync-map`: the map for users who can access the item;
     gzip; 404 if none.
   - `GET /api/items/:id/sync-map/status`: small payload for the item page (exists,
     coverage, generator, stale flag).
-  - `PUT /api/items/:id/sync-map`: upload; **admin / update permission**.
-  - `DELETE /api/items/:id/sync-map`: same permission.
+  - `POST /api/items/:id/sync-map/generate` and `DELETE .../generate` (cancel):
+    start/cancel the in-server job. **Admin only.**
+  - `PUT /api/items/:id/sync-map`: upload a map made elsewhere. **Admin only.**
+  - `DELETE /api/items/:id/sync-map`: **Admin only.**
 - Validation on upload (the real work): size cap, schema, sorted/non-overlapping
   fragments, `nsStart < nsEnd <= nsLength`, times monotonic and within
   `audioDurationMs ± tolerance`, hrefs that exist in the item's ebook.
@@ -144,10 +173,12 @@ New code, in order of dependence:
    resume-from-progress.
 5. **UI**:
    - Reader toolbar: *Listen from here* (when a map exists and the item has audio):
-     position → ms → `playItem({ libraryItem, startTime })`.
+     position → ms → `playItem({ libraryItem, startTime })`, then **close the reader**.
+   - Both buttons stay visible on a **stale** map, with a warning.
    - Player secondary toolbar: *Read from here*: ms → position →
      `openEreader({ startAt })`.
-   - Item page: small sync status (coverage %, stale warning); admin-only remove.
+   - Item page: sync status (coverage %, **stale warning**); for admins, *Generate
+     sync* (with progress from the Tasks UI), cancel, and remove.
    - Server actions + `api.ts` types for the four routes.
    - Strings in the existing locale files; run `pnpm check`.
 6. **Tests:** Cypress specs (the repo's only runner) for the pure `syncMap.ts`
@@ -157,15 +188,20 @@ New code, in order of dependence:
 No follow mode, no automatic progress writes. A jump changes the *other*
 medium's position only when the user asks for it.
 
-## Open decisions for you
+## Decisions
 
-1. **Where alignment runs:** A (CLI + upload; recommended), B, or C.
-2. **Multi-file audiobooks in v1?** Needed if your library has many; adds ffprobe
-   offset handling and untested ground.
-3. **After *Listen from here*:** keep the reader open, or close it? (Suggest close.)
-4. **Who may upload/delete maps:** admins only (suggested) or any user with update
-   permission.
-5. **Stale maps:** hide the buttons, or keep them with a warning?
+Made:
+1. **Where alignment runs:** an in-server job started from the UI (with the
+   packaging finding above).
+2. **Multi-file audiobooks:** supported in v1.
+3. **After *Listen from here*:** close the reader.
+4. **Who may generate/upload/delete maps:** admins only.
+5. **Stale maps:** keep the buttons visible, with a warning.
+
+Still open:
+- **Docker packaging** for the aligner: a glibc sibling image, a companion
+  container, or documenting the venv route only. Needed before anyone can click
+  *Generate* in a Docker install; not needed to build the rest.
 
 ## Risks and unknowns
 
@@ -186,9 +222,10 @@ medium's position only when the user asks for it.
 
 ## Suggested PR sequence
 
-1. Tool: JSON export (+ multi-file offsets if chosen). Draft PR in `audiobookshelf`.
-2. Server: model, routes, validation, tests, `FORK_CHANGES.md`.
+1. Tool: section-based JSON export, machine-readable progress, multi-file offsets.
+2. Server: model, routes, validation, `EbookSyncManager`, tests, `FORK_CHANGES.md`.
 3. React: `syncMap.ts` and `syncPosition.ts` with tests.
-4. React: reader/player buttons, item-page status, strings.
-5. Re-run the conformance harness and a manual end-to-end pass on the test book,
-   then on a second book.
+4. React: reader/player buttons, item-page status and admin controls, strings.
+5. Docker packaging, once chosen.
+6. Re-run the conformance harness and a manual end-to-end pass on the test book,
+   then on a multi-file book and a second book.
