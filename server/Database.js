@@ -157,6 +157,11 @@ class Database {
     return this.models.anthologyStory
   }
 
+  /** @type {typeof import('./models/EbookSyncMap')} */
+  get ebookSyncMapModel() {
+    return this.models.ebookSyncMap
+  }
+
   /** @type {typeof import('./models/CustomMetadataProvider')} */
   get customMetadataProviderModel() {
     return this.models.customMetadataProvider
@@ -344,6 +349,7 @@ class Database {
     require('./models/BookSeries').init(this.sequelize)
     require('./models/SeriesPlaceholder').init(this.sequelize)
     require('./models/AnthologyStory').init(this.sequelize)
+    require('./models/EbookSyncMap').init(this.sequelize)
     require('./models/Author').init(this.sequelize)
     require('./models/BookAuthor').init(this.sequelize)
     require('./models/Collection').init(this.sequelize)
