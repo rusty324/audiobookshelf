@@ -122,7 +122,7 @@ The database path defaults to `$SYNC_DB` or `./sync.db`.
 
 | Command | Description |
 | --- | --- |
-| `sync <epub_path> <audio_path> [--title T] [--language eng] [--transcript-cache JSON]` | Align and populate the DB; prints the new `book_id`. |
+| `sync <epub_path> <audio_path>... [--title T] [--language eng] [--transcript-cache JSON] [--offsets-ms N,N] [--export MAP.json] [--no-db] [--json-events]` | Align one or more audio files (played in the order given, as one timeline) and populate the DB (prints the new `book_id`), and/or write the section-based sync map used by the server/reader (`--export`). |
 | `lookup text <book_id> <char_offset>` | Print the audio timestamp (ms) for a character offset. |
 | `lookup audio <book_id> <timestamp_ms>` | Print the character offset for an audio timestamp. |
 | `position get <book_id>` | Print the last saved reading position. |
@@ -140,6 +140,22 @@ python -m epub_audio_sync position get "$BOOK_ID"
 
 Lookups print just the number to stdout (script-friendly); logs and warnings go
 to stderr. Exit code is `1` when there is no mapping / book / saved position.
+
+### Sync map export and machine mode
+
+`--export MAP.json` writes the version-1 sync map described in
+`INTEGRATION_PLAN.md`: per EPUB section, `[nsStart, nsEnd, startMs, endMs]`
+rows where offsets count non-whitespace characters and times are on the
+whole-audiobook timeline. The tool refuses to write a map whose sentence text
+does not match the sections' text, and re-checks the invariants before writing.
+
+For multi-file audiobooks pass every file in playing order. Offsets default to
+cumulative ffprobe durations; pass `--offsets-ms` to use the player's own.
+
+`--json-events` (requires `--export`) prints JSON lines on stdout for a
+supervisor: `{"event":"progress","stage","percent",...}`, then
+`{"event":"done",...}` or `{"event":"error","message"}`. SIGTERM prints
+`{"event":"canceled"}` and exits 143.
 
 ## Robustness
 

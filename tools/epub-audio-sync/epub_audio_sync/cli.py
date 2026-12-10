@@ -1,7 +1,7 @@
 """Command-line interface for the EPUB ↔ audiobook sync tool.
 
 Subcommands:
-    sync <epub> <audio>                 run alignment and populate the database
+    sync <epub> <audio>...              run alignment; store in the database and/or export JSON
     lookup text  <book_id> <char>       print the audio timestamp (ms)
     lookup audio <book_id> <ms>         print the character offset
     position get <book_id>              print last saved position
@@ -14,12 +14,14 @@ handler only, so lookups and position commands work without whisperx installed.
 from __future__ import annotations
 
 import argparse
+import json
 import logging
+import signal
 import sys
 from typing import Optional
 
 from . import db
-from .epub_parser import parse_epub, sha256, to_iso2
+from .epub_parser import parse_epub, parse_epub_full, sha256, to_iso2
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -38,7 +40,28 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_sync = sub.add_parser("sync", help="Align an EPUB with an audiobook")
     p_sync.add_argument("epub_path")
-    p_sync.add_argument("audio_path")
+    p_sync.add_argument(
+        "audio_paths", nargs="+", metavar="audio_path",
+        help="Audio file(s), in playing order; several files form one timeline",
+    )
+    p_sync.add_argument(
+        "--offsets-ms", default=None, metavar="N,N,...",
+        help="Start offset of each audio file on the combined timeline, in ms "
+             "(default: each file starts where the previous one ends, by ffprobe)",
+    )
+    p_sync.add_argument(
+        "--export", default=None, metavar="JSON",
+        help="Write the section-based sync map (for a server/reader) to this file",
+    )
+    p_sync.add_argument(
+        "--no-db", action="store_true",
+        help="Do not store the result in the SQLite database",
+    )
+    p_sync.add_argument(
+        "--json-events", action="store_true",
+        help="Machine mode: print progress/done/error as JSON lines on stdout "
+             "(requires --export); exit 143 with a 'canceled' event on SIGTERM",
+    )
     p_sync.add_argument("--title", default=None, help="Override the book title")
     p_sync.add_argument("--language", default="eng", help="Language, ISO 639-3 (default: eng)")
     _add_whisperx_args(p_sync)
@@ -84,46 +107,111 @@ def _add_whisperx_args(p: argparse.ArgumentParser) -> None:
                         "transcription step on later runs")
 
 
-def _cmd_sync(args) -> int:
-    conn = db.connect(args.db_path)
+def _emit(event: dict) -> None:
+    print(json.dumps(event, separators=(",", ":")), flush=True)
+
+
+def _parse_offsets(text: Optional[str]) -> Optional[list]:
+    if text is None:
+        return None
     try:
-        title, fragments, canonical_text = parse_epub(
-            args.epub_path, language=to_iso2(args.language)
-        )
-        if not fragments:
-            print("No text fragments extracted from EPUB.", file=sys.stderr)
-            return 1
-        title = args.title or title
+        return [int(x) for x in text.split(",")]
+    except ValueError:
+        raise ValueError(f"--offsets-ms must be comma-separated integers, got {text!r}") from None
 
-        # Lazy import: whisperx/torch are only needed here.
-        from .aligner import align
 
-        sync_fragments = align(
-            fragments, args.audio_path, language=args.language,
-            model_name=args.whisper_model, device=args.device,
-            compute_type=args.compute_type, min_coverage=args.min_coverage,
-            transcript_cache=args.transcript_cache,
-        )
-        if not sync_fragments:
-            print("Alignment produced no usable fragments.", file=sys.stderr)
-            return 1
+def _cmd_sync(args) -> int:
+    machine = args.json_events
+    if machine and not args.export:
+        print("--json-events requires --export", file=sys.stderr)
+        return 1
+    if args.no_db and not args.export:
+        print("--no-db without --export would discard the result", file=sys.stderr)
+        return 1
 
-        book_id = db.upsert_book(
-            conn,
-            title=title,
-            epub_path=args.epub_path,
-            audio_path=args.audio_path,
-            canonical_text=canonical_text,
-            text_sha256=sha256(canonical_text),
+    if machine:
+        def _on_term(signum, frame):
+            _emit({"event": "canceled"})
+            raise SystemExit(143)
+        signal.signal(signal.SIGTERM, _on_term)
+
+    try:
+        return _run_sync(args)
+    except SystemExit:
+        raise
+    except Exception as exc:
+        if machine:
+            _emit({"event": "error", "message": str(exc)})
+        raise
+
+
+def _run_sync(args) -> int:
+    from .aligner import align, plan_audio
+    from .syncmap import build_export, write_export
+    from . import __version__
+
+    machine = args.json_events
+    parsed = parse_epub_full(args.epub_path, language=to_iso2(args.language))
+    if not parsed.fragments:
+        raise ValueError("No text fragments extracted from EPUB.")
+    title = args.title or parsed.title
+
+    audio_files = plan_audio(args.audio_paths, _parse_offsets(args.offsets_ms))
+
+    last = {"stage": None, "pct": -1}
+
+    def on_progress(stage: str, percent: float, file_index: int, file_count: int) -> None:
+        pct = int(percent)
+        if stage == last["stage"] and pct == last["pct"]:
+            return
+        last["stage"], last["pct"] = stage, pct
+        if machine:
+            _emit({"event": "progress", "stage": stage, "percent": pct,
+                   "file": file_index, "files": file_count})
+
+    sync_fragments = align(
+        parsed.fragments, audio_files, language=args.language,
+        model_name=args.whisper_model, device=args.device,
+        compute_type=args.compute_type, min_coverage=args.min_coverage,
+        transcript_cache=args.transcript_cache, progress=on_progress,
+    )
+    if not sync_fragments:
+        raise ValueError("Alignment produced no usable fragments.")
+
+    text_sha = sha256(parsed.canonical_text)
+    doc = None
+    if args.export:
+        doc = build_export(
+            parsed.sections, parsed.fragments, sync_fragments, audio_files, text_sha,
+            generator={"tool": "epub-audio-sync", "version": __version__,
+                       "engine": "whisperx", "model": args.whisper_model,
+                       "language": args.language},
         )
-        count = db.replace_sync_map(conn, book_id, sync_fragments)
-        logging.getLogger(__name__).info(
-            "Stored %d sync fragments for book %d (%s)", count, book_id, title
-        )
+        write_export(args.export, doc)
+        logging.getLogger(__name__).info("Wrote sync map to %s", args.export)
+
+    book_id = None
+    if not args.no_db:
+        conn = db.connect(args.db_path)
+        try:
+            book_id = db.upsert_book(
+                conn, title=title, epub_path=args.epub_path,
+                audio_path="\n".join(args.audio_paths),
+                canonical_text=parsed.canonical_text, text_sha256=text_sha,
+            )
+            count = db.replace_sync_map(conn, book_id, sync_fragments)
+            logging.getLogger(__name__).info(
+                "Stored %d sync fragments for book %d (%s)", count, book_id, title)
+        finally:
+            conn.close()
+
+    if machine:
+        _emit({"event": "done", "export": args.export, "bookId": book_id,
+               "sentences": len(parsed.fragments), "timed": len(sync_fragments),
+               "coverage": doc["coverage"] if doc else None})
+    elif book_id is not None:
         print(book_id)
-        return 0
-    finally:
-        conn.close()
+    return 0
 
 
 def _cmd_lookup_text(args) -> int:

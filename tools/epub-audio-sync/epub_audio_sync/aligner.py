@@ -28,12 +28,13 @@ import json
 import logging
 import os
 import re
+import subprocess
 from dataclasses import asdict, dataclass
 from difflib import SequenceMatcher
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from .epub_parser import to_iso2
-from .models import SyncFragment, TextFragment
+from .models import AudioFile, SyncFragment, TextFragment
 
 log = logging.getLogger(__name__)
 
@@ -89,37 +90,125 @@ def _ensure_sentence_splitter() -> None:
         wa.nltk_load = lambda *_a, **_k: _WholeSegmentSplitter()
 
 
+# progress(stage, overall_percent 0-100, file_index (1-based), file_count)
+ProgressFn = Callable[[str, float, int, int], None]
+
+# Share of one file's time attributed to transcription vs. word alignment.
+_TRANSCRIBE_SHARE = 0.8
+
+
+def probe_duration_ms(path: str) -> int:
+    """Duration of an audio file in milliseconds, via ffprobe."""
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=nw=1:nk=1", path],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        return int(round(float(out) * 1000))
+    except FileNotFoundError:
+        raise RuntimeError("ffprobe not found; install ffmpeg") from None
+    except (subprocess.CalledProcessError, ValueError) as exc:
+        raise RuntimeError(f"could not read the duration of {path}: {exc}") from None
+
+
+def plan_audio(
+    paths: Sequence[str], offsets_ms: Optional[Sequence[int]] = None
+) -> List[AudioFile]:
+    """Place audio files on one timeline, in the order given.
+
+    Without ``offsets_ms`` each file starts where the previous one ends (using
+    ffprobe durations). Pass the offsets when a player/server already defines
+    them, so times match its timeline exactly.
+    """
+    if not paths:
+        raise ValueError("no audio files given")
+    if offsets_ms is not None:
+        if len(offsets_ms) != len(paths):
+            raise ValueError(
+                f"{len(offsets_ms)} offsets given for {len(paths)} audio files")
+        if any(o < 0 for o in offsets_ms) or list(offsets_ms) != sorted(offsets_ms):
+            raise ValueError("offsets must be non-negative and in increasing order")
+    files: List[AudioFile] = []
+    cursor = 0
+    for i, path in enumerate(paths):
+        duration = probe_duration_ms(path)
+        offset = int(offsets_ms[i]) if offsets_ms is not None else cursor
+        files.append(AudioFile(path=path, offset_ms=offset, duration_ms=duration))
+        cursor = offset + duration
+    return files
+
+
+def shift_words(words: Sequence[TimedWord], offset_ms: int) -> List[TimedWord]:
+    """Move word times by ``offset_ms`` (to place a file on the combined timeline)."""
+    return [TimedWord(w.text, w.start_ms + offset_ms, w.end_ms + offset_ms)
+            for w in words]
+
+
+def overall_percent(files: Sequence[AudioFile], index: int, within: float) -> float:
+    """Overall progress (0-100) when file ``index`` is ``within`` (0-1) done.
+
+    Files are weighted by duration, so a long file moves the bar more.
+    """
+    total = sum(f.duration_ms for f in files) or 1
+    done = sum(f.duration_ms for f in files[:index]) + files[index].duration_ms * within
+    return max(0.0, min(100.0, 100.0 * done / total))
+
+
 def transcribe(
-    audio_path: str,
+    audio_files: Sequence[AudioFile],
     language: str = "eng",
     model_name: str = "small",
     device: str = "cpu",
     compute_type: str = "int8",
     batch_size: int = 8,
+    progress: Optional[ProgressFn] = None,
 ) -> List[TimedWord]:
-    """Transcribe ``audio_path`` into word-level timestamps with WhisperX.
+    """Transcribe audio files into word-level timestamps with WhisperX.
+
+    Files are transcribed one after another (models are loaded once) and each
+    file's word times are shifted by its ``offset_ms``, so the result is on the
+    whole audiobook's timeline.
 
     Defaults target CPU. On a GPU use ``device="cuda"``,
-    ``compute_type="float16"`` and a larger model. The whole file is decoded
-    to 16 kHz float32 in memory (~2.3 GB for a 10 hour book).
+    ``compute_type="float16"`` and a larger model. Each file is decoded to 16 kHz
+    float32 in memory (~2.3 GB for a 10 hour file).
     """
     import whisperx  # lazy: pulls in torch
 
     lang = to_iso2(language)
+    count = len(audio_files)
     log.info("Loading WhisperX model %r on %s (%s)", model_name, device, compute_type)
     model = whisperx.load_model(model_name, device, compute_type=compute_type,
                                 language=lang)
-    audio = whisperx.load_audio(audio_path)
-    log.info("Transcribing %.1f minutes of audio...", len(audio) / 16000 / 60)
-    result = model.transcribe(audio, batch_size=batch_size, language=lang)
-
-    log.info("Aligning words (wav2vec2)...")
     _ensure_sentence_splitter()
     align_model, metadata = whisperx.load_align_model(language_code=lang,
                                                       device=device)
-    aligned = whisperx.align(result["segments"], align_model, metadata, audio,
-                             device, return_char_alignments=False)
-    return words_from_whisperx(aligned.get("segments", []))
+
+    def report(stage: str, i: int, within: float) -> None:
+        if progress:
+            progress(stage, overall_percent(audio_files, i, within), i + 1, count)
+
+    words: List[TimedWord] = []
+    for i, af in enumerate(audio_files):
+        audio = whisperx.load_audio(af.path)
+        log.info("Transcribing file %d/%d (%.1f minutes)...", i + 1, count,
+                 len(audio) / 16000 / 60)
+        report("transcribe", i, 0.0)
+        result = model.transcribe(
+            audio, batch_size=batch_size, language=lang,
+            progress_callback=lambda pct, i=i: report(
+                "transcribe", i, _TRANSCRIBE_SHARE * pct / 100))
+        log.info("Aligning words (wav2vec2), file %d/%d...", i + 1, count)
+        aligned = whisperx.align(
+            result["segments"], align_model, metadata, audio, device,
+            return_char_alignments=False,
+            progress_callback=lambda pct, i=i: report(
+                "align", i, _TRANSCRIBE_SHARE + (1 - _TRANSCRIBE_SHARE) * pct / 100))
+        words.extend(shift_words(words_from_whisperx(aligned.get("segments", [])),
+                                 af.offset_ms))
+        report("align", i, 1.0)
+    return words
 
 
 def words_from_whisperx(segments: Sequence[dict]) -> List[TimedWord]:
@@ -325,25 +414,31 @@ def sanitize_fragments(rows: List[SyncFragment]) -> List[SyncFragment]:
 
 def align(
     text_fragments: List[TextFragment],
-    audio_path: str,
+    audio_files: Sequence[AudioFile],
     language: str = "eng",
     model_name: str = "small",
     device: str = "cpu",
     compute_type: str = "int8",
     min_coverage: float = 0.5,
     transcript_cache: Optional[str] = None,
+    progress: Optional[ProgressFn] = None,
 ) -> List[SyncFragment]:
     """Transcribe with WhisperX and match to the EPUB text.
 
     If ``transcript_cache`` names an existing JSON file it is used instead of
     transcribing again (transcription is the slow step; matching takes
-    seconds). Otherwise the transcript is written there after transcribing.
+    seconds). Otherwise the transcript is written there after transcribing. The
+    cache holds times on the combined timeline, so it is only valid for the same
+    audio files in the same order.
     """
     if transcript_cache and os.path.exists(transcript_cache):
         log.info("Using cached transcript %s", transcript_cache)
         words = load_words(transcript_cache)
+        if progress:
+            progress("match", 100.0, len(audio_files), len(audio_files))
     else:
-        words = transcribe(audio_path, language, model_name, device, compute_type)
+        words = transcribe(audio_files, language, model_name, device, compute_type,
+                           progress=progress)
         if transcript_cache:
             save_words(words, transcript_cache)
     rows = match_fragments(text_fragments, words, min_coverage)
