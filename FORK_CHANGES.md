@@ -365,6 +365,15 @@ Standalone Python 3.10+ tool at `tools/epub-audio-sync/` that aligns an EPUB to 
 - Skipped or altered passages are left untimed rather than misaligned. `transcribe()` falls back to a whole-segment sentence splitter when NLTK Punkt data cannot be loaded; word times are unaffected.
 - Tests: `tools/epub-audio-sync/tests/` — 44 passing, runnable without the heavy WhisperX stack. The WhisperX transcription itself has been exercised on one book only.
 
+### Ebook ↔ audiobook sync maps, desktop GUI (`epub-audio-sync gui`)
+
+For servers that cannot run the aligner (the stock Alpine image has no musl wheels for torch/ctranslate2/onnxruntime), `python -m epub_audio_sync gui` opens a local browser GUI in `tools/epub-audio-sync/`: file pickers, a preset menu (CPU/GPU), option toggles, a progress bar driven by the existing `--json-events` output, cancel, and upload of the finished map to the server's `PUT /api/items/:id/sync-map` with an admin API token. Standard library only; listens on 127.0.0.1 with a per-run token and Host/Origin checks. The server is unchanged.
+
+- Also: the tool now defaults `PYANNOTE_METRICS_ENABLED=0` and `HF_HUB_DISABLE_TELEMETRY=1` before loading WhisperX, because pyannote otherwise contacts `otel.pyannote.ai` during voice-activity detection (seen in the sandbox proxy log). This applies to server-run jobs too; set the variables yourself to override.
+- Tests: `tests/test_gui.py` (33), covering validation, command building, cache fingerprint, the file browser, the token/Host/Origin guard, job done/error/cancel with fake subprocesses, and the Audiobookshelf calls against a fake server.
+- Verified in Chromium with the real tool: file picking, presets (incl. the GPU warning when PyTorch has no CUDA), a real 4-minute transcription with a moving progress bar, cancel (no process left), a cached full-book run (identical map to the CLI's, 98.4%), upload to a real server (and the 401 and non-JSON error messages).
+- Not verified: any GPU run, Windows/WSL2, multi-file in the GUI, Firefox/Safari.
+
 ### Ebook ↔ audiobook sync maps, server side (Phase 2 of `tools/epub-audio-sync/INTEGRATION_PLAN.md`)
 
 Stores a per-book map from ebook position to audiobook time and runs the aligner as a background job. **No client uses it yet** (the React client is Phase 3; the Vue client is out of scope).

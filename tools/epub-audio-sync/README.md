@@ -72,6 +72,47 @@ Options: `--whisper-model` (default `small`; `large-v3` on a GPU), `--device`
 (`cpu`/`cuda`), `--compute-type` (`int8` on CPU, `float16` on GPU),
 `--min-coverage`, `--language`.
 
+## Desktop GUI: make maps on your own computer, upload to the server
+
+If your Audiobookshelf server has no GPU (or no aligner installed), make the map
+on a desktop and upload it. The GUI does both in a browser window:
+
+```bash
+python -m epub_audio_sync gui          # opens http://127.0.0.1:8765/?t=<token>
+python -m epub_audio_sync gui --no-browser --port 9000
+```
+
+1. **Files**: pick the EPUB and the audio file(s) (several files are one timeline,
+   so put them in playing order). The sync map is saved next to the EPUB by default.
+2. **Settings**: a *preset* menu (CPU fast / better, GPU 4 GB / 8 GB / 10 GB+) fills
+   the model, device and compute type; every field stays editable, and editing one
+   switches the menu to *Custom*. "Reuse the transcript" skips the slow transcription
+   when you re-run with the same audio, model and language (the cache file name holds
+   a fingerprint of those, so changing any of them re-transcribes).
+3. **Make the map**: a progress bar follows the tool's own progress events
+   (transcribing, timing each word, matching), with elapsed time, a log and **Cancel**.
+   It reports how many sentences were timed; under 90% usually means the wrong
+   files or a heavily abridged/changed text.
+4. **Upload**: server address and an API token of an **admin** account, then choose
+   the library and book. The upload goes through the same checks as the server API.
+   You can also upload a map you made earlier by choosing its file.
+
+How it is kept safe: the GUI listens on `127.0.0.1` only, every request needs the
+random token in the printed address, and requests with another `Host`/`Origin` are
+refused, so other web pages cannot use it to browse your files or start jobs.
+Your ebook and audio never leave the computer; the only network use is the one-off
+model download and the upload. Usage telemetry of the libraries it uses (pyannote,
+Hugging Face Hub) is switched off unless you set those variables yourself.
+
+**Windows with an NVIDIA GPU** (not tested by the author, who had no GPU or Windows
+machine): run everything inside WSL2 (Ubuntu) with a current NVIDIA Windows driver,
+install a CUDA build of PyTorch first (see pytorch.org for the command that matches
+your driver), then `pip install -r requirements-align.txt` and `sudo apt install ffmpeg`.
+Open the printed address in your Windows browser; your Windows drives are under
+`/mnt/c/...` in the file picker. On a 4 GB card start with the *GPU, 4 GB* preset and
+switch the compute type to `int8` if it runs out of memory. The GPU presets are
+untested guesses from the libraries' documentation.
+
 ## Measured results
 
 Measured on one book (*All Systems Red*, 198 min, 31.8k words, 1,970 sentences;

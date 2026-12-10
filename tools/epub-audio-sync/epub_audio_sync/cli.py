@@ -2,6 +2,7 @@
 
 Subcommands:
     sync <epub> <audio>...              run alignment; store in the database and/or export JSON
+    gui                                 browser GUI: presets, progress bar, upload to a server
     lookup text  <book_id> <char>       print the audio timestamp (ms)
     lookup audio <book_id> <ms>         print the character offset
     position get <book_id>              print last saved position
@@ -16,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import signal
 import sys
 from typing import Optional
@@ -66,6 +68,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_sync.add_argument("--language", default="eng", help="Language, ISO 639-3 (default: eng)")
     _add_whisperx_args(p_sync)
     p_sync.set_defaults(func=_cmd_sync)
+
+    p_gui = sub.add_parser("gui", help="Open a browser GUI for making and uploading sync maps")
+    p_gui.add_argument("--port", type=int, default=8765, help="Port on this machine (default: 8765)")
+    p_gui.add_argument("--no-browser", action="store_true", help="Print the address but do not open a browser")
+    p_gui.set_defaults(func=_cmd_gui)
 
     p_lookup = sub.add_parser("lookup", help="Look up a mapping in either direction")
     lookup_sub = p_lookup.add_subparsers(dest="direction", required=True)
@@ -145,7 +152,19 @@ def _cmd_sync(args) -> int:
         raise
 
 
+def _disable_telemetry() -> None:
+    """Keep the alignment libraries from sending usage statistics.
+
+    pyannote (used by WhisperX for voice detection) reports usage to a remote
+    server unless told not to, and so does huggingface_hub. Anything the user
+    already set in the environment wins.
+    """
+    os.environ.setdefault("PYANNOTE_METRICS_ENABLED", "0")
+    os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+
+
 def _run_sync(args) -> int:
+    _disable_telemetry()
     from .aligner import align, plan_audio
     from .syncmap import build_export, write_export
     from . import __version__
@@ -212,6 +231,12 @@ def _run_sync(args) -> int:
     elif book_id is not None:
         print(book_id)
     return 0
+
+
+def _cmd_gui(args) -> int:
+    from .gui.server import run_gui
+
+    return run_gui(port=args.port, open_browser=not args.no_browser)
 
 
 def _cmd_lookup_text(args) -> int:
