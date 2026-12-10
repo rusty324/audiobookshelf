@@ -24,12 +24,41 @@ and compares `range.toString()` with the sentence (ignoring whitespace).
   sides agree on.
 - 1,970 of 1,970 sentences resolve to the right DOM text; 4 span two documents.
 
+## Real-reader check (`reader/`)
+
+Runs the React client's own `ereaderSecurity.ts` / `sanitizeEbookDocument.ts` and
+the foliate-js commit the client pins, in headless Chromium, opens the EPUB the
+way `FoliateView.tsx` does (`view.open`, then `attachEpubSecurity`, then
+`view.init`), visits every section, and checks the sentences against the DOM the
+reader actually rendered.
+
+```bash
+npm install && npx playwright install chromium        # once, in this directory
+reader/run.sh book.epub sentences.json foliate-js.tar.gz /path/to/audiobookshelf-client-react/src
+reader/run.sh ... nosec        # same, without the sanitizer, for comparison
+```
+
+`foliate-js.tar.gz` is the tarball from the client's `pnpm-lock.yaml`
+(`codeload.github.com/audiobookshelf/foliate-js/tar.gz/<commit>`); check it against
+the lockfile's integrity hash. It is not committed here.
+
+Result on the same book (foliate-js `9701196c`, Chromium):
+
+- 18 foliate sections in the same order, with the same non-whitespace text as the
+  Python extractor in 18 of 18, with or without the sanitizer (the sanitizer's CSP
+  `<meta>` is present in 18 of 18 with it, 0 of 18 without, so it did run).
+- 1,966 of 1,966 sentences inside one section resolve to the right text through a
+  DOM `Range`. 4 sentences span two sections and were not Range-checked.
+- 1,966 of 1,966 round-trip range -> CFI -> range through foliate's own
+  `getCFI` / `resolveCFI` and land on the same text at the same start position,
+  e.g. `epubcfi(/6/12!/6/68,/1:45,/1:128)`.
+
 ## Limits (not tested)
 
-- jsdom, not the reader. The React client sanitizes the document
-  (`sanitizeEbookDocument.ts`) and foliate-js builds its own sections, so the same
-  check must be run against what the reader actually renders.
-- One book. Python reads `<head><title>` text and a browser check on `<body>`
-  does not; hidden (`display: none`) text, ruby/footnote markup and non-Latin
-  scripts are untested.
-- CFI conversion is not covered: this stops at a DOM text node and offset.
+- One book, one browser. Python reads `<head><title>` text and these checks read
+  `<body>`; hidden (`display: none`) text, ruby/footnote markup, non-Latin
+  scripts, fixed-layout and non-linear spine items are untested.
+- Foliate's paginated and scrolled layouts, and a CFI saved by one reader build
+  and opened by another, were not exercised; only the rendered section DOM was.
+- jsdom-only results (the top-level check) are superseded by the real-reader
+  numbers above for anything involving the React client.
