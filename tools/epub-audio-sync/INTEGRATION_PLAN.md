@@ -70,7 +70,7 @@ column leaves room to change it without altering the table.
 
 `fragments` rows are `[nsStart, nsEnd, startMs, endMs]`, with offsets in
 **non-whitespace characters within that section** and times in **ms on the whole
-audiobook's timeline** (the same unit as `MediaProgress.currentTime` ×1000).
+audiobook's timeline** (`MediaProgress.currentTime` is in seconds, so convert).
 
 Why per section, with `href`:
 - The client can go from a reader position to a map entry without opening every
@@ -83,8 +83,8 @@ Why per section, with `href`:
 
 `nsLength` per section lets the server and client sanity-check the map against the
 file. `textSha256` and `ebookFileIno` let the UI say "this map is for a different
-ebook file" if the ebook is replaced. The map is small: about 68 KB raw / 22 KB
-gzipped for the test book.
+ebook file" if the ebook is replaced. The map is small: a similar row format measured about 68 KB raw / 22 KB
+gzipped for the test book (this exact format is not yet measured).
 
 **Multi-file audiobooks:** times are on the combined timeline, so the CLI must
 add each track's start offset (from ffprobe durations, in the server's track
@@ -177,7 +177,7 @@ medium's position only when the user asks for it.
   ("1984"), or the EPUB differs from the audio. Untimed sentences degrade to the
   nearest timed one.
 - **Chromium only** for the DOM and CFI check. The client runs in other browsers.
-- **A `dependency`-level risk:** the reader's CFI depends on the pinned foliate-js
+- **foliate-js version:** the reader's CFI depends on the pinned foliate-js
   (`9701196c`). A foliate update that changes how it builds CFIs does not affect
   stored maps (they store non-whitespace offsets, not CFIs) but does change what
   `getCFI` returns; the conformance harness is the check to rerun.
