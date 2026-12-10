@@ -1,5 +1,6 @@
 const { Request, Response, NextFunction } = require('express')
 const Path = require('path')
+const zlib = require('zlib')
 const fs = require('../libs/fsExtra')
 const cron = require('../libs/nodeCron')
 const uaParserJs = require('../libs/uaParser')
@@ -22,6 +23,7 @@ const RssFeedManager = require('../managers/RssFeedManager')
 const CacheManager = require('../managers/CacheManager')
 const CoverManager = require('../managers/CoverManager')
 const ShareManager = require('../managers/ShareManager')
+const EbookSyncManager = require('../managers/EbookSyncManager')
 
 /**
  * @typedef RequestUserObject
@@ -1438,6 +1440,111 @@ class LibraryItemController {
     }
     const stories = await Database.anthologyStoryModel.getForBook(req.libraryItem.media.id)
     res.json({ stories: stories.map((s) => s.toJSONForClient()) })
+  }
+
+  /**
+   * Fork: GET /api/items/:id/sync-map
+   *
+   * The sync map of the item (ebook position <-> audiobook time), for any user
+   * who can access the item. gzip when the client accepts it.
+   *
+   * @param {LibraryItemControllerRequest} req
+   * @param {Response} res
+   */
+  async getSyncMap(req, res) {
+    const map = await Database.ebookSyncMapModel.getForItem(req.libraryItem.id)
+    if (!map) return res.sendStatus(404)
+    const body = JSON.stringify({ ...map.data, status: map.toStatusJSON(EbookSyncManager.getCurrentState(req.libraryItem)) })
+    res.set('Content-Type', 'application/json; charset=utf-8')
+    res.set('Cache-Control', 'private, no-cache')
+    if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+      res.set('Content-Encoding', 'gzip')
+      res.set('Vary', 'Accept-Encoding')
+      return res.send(zlib.gzipSync(body))
+    }
+    res.send(body)
+  }
+
+  /**
+   * Fork: GET /api/items/:id/sync-map/status
+   *
+   * What the item page needs: whether a map exists and is current, whether one
+   * can be made, and the job if one is queued or running.
+   *
+   * @param {LibraryItemControllerRequest} req
+   * @param {Response} res
+   */
+  async getSyncMapStatus(req, res) {
+    const manager = this.ebookSyncManager
+    const map = await Database.ebookSyncMapModel.getForItem(req.libraryItem.id)
+    const job = manager.getJob(req.libraryItem.id)
+    const unavailable = manager.getUnavailableReason(req.libraryItem)
+    res.json({
+      exists: !!map,
+      map: map ? map.toStatusJSON(manager.constructor.getCurrentState(req.libraryItem)) : null,
+      // Whether this user may make, upload or delete maps
+      canManage: !!req.user.isAdminOrUp,
+      canGenerate: !unavailable && !manager.getDisabledReason(),
+      unavailableReason: unavailable || manager.getDisabledReason(),
+      job: job ? { state: job.state, percent: job.percent, taskId: job.task.id } : null
+    })
+  }
+
+  /**
+   * Fork: POST /api/items/:id/sync-map/generate (admin)
+   * Start making the map in the background.
+   *
+   * @param {LibraryItemControllerRequest} req
+   * @param {Response} res
+   */
+  async generateSyncMap(req, res) {
+    if (!req.user.isAdminOrUp) return res.sendStatus(403)
+    const language = typeof req.body?.language === 'string' ? req.body.language.trim().toLowerCase() : undefined
+    if (language && !/^[a-z]{2,3}$/.test(language)) return res.status(400).send('language must be a two or three letter code')
+    const result = this.ebookSyncManager.start(req.libraryItem, { language })
+    if (result.error) return res.status(400).send(result.error)
+    res.json({ task: result.task.toJSON() })
+  }
+
+  /**
+   * Fork: DELETE /api/items/:id/sync-map/generate (admin)
+   * Cancel the queued or running job.
+   *
+   * @param {LibraryItemControllerRequest} req
+   * @param {Response} res
+   */
+  async cancelSyncMap(req, res) {
+    if (!req.user.isAdminOrUp) return res.sendStatus(403)
+    if (!this.ebookSyncManager.cancel(req.libraryItem.id)) return res.status(404).send('No sync map is being made for this book')
+    res.sendStatus(200)
+  }
+
+  /**
+   * Fork: PUT /api/items/:id/sync-map (admin)
+   * Store a map made elsewhere, after checking it against this book.
+   *
+   * @param {LibraryItemControllerRequest} req
+   * @param {Response} res
+   */
+  async uploadSyncMap(req, res) {
+    if (!req.user.isAdminOrUp) return res.sendStatus(403)
+    if (this.ebookSyncManager.getJob(req.libraryItem.id)) return res.status(409).send('A sync map is being made for this book; cancel it first')
+    const result = await this.ebookSyncManager.importMap(req.libraryItem.id, req.body)
+    if (result.error) return res.status(400).send(result.error)
+    res.json(result.map.toStatusJSON(EbookSyncManager.getCurrentState(req.libraryItem)))
+  }
+
+  /**
+   * Fork: DELETE /api/items/:id/sync-map (admin)
+   *
+   * @param {LibraryItemControllerRequest} req
+   * @param {Response} res
+   */
+  async deleteSyncMap(req, res) {
+    if (!req.user.isAdminOrUp) return res.sendStatus(403)
+    const removed = await Database.ebookSyncMapModel.destroy({ where: { libraryItemId: req.libraryItem.id } })
+    if (!removed) return res.sendStatus(404)
+    res.sendStatus(200)
   }
 
   /**

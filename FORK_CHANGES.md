@@ -365,6 +365,19 @@ Standalone Python 3.10+ tool at `tools/epub-audio-sync/` that aligns an EPUB to 
 - Skipped or altered passages are left untimed rather than misaligned. `transcribe()` falls back to a whole-segment sentence splitter when NLTK Punkt data cannot be loaded; word times are unaffected.
 - Tests: `tools/epub-audio-sync/tests/` — 44 passing, runnable without the heavy WhisperX stack. The WhisperX transcription itself has been exercised on one book only.
 
+### Ebook ↔ audiobook sync maps, server side (Phase 2 of `tools/epub-audio-sync/INTEGRATION_PLAN.md`)
+
+Stores a per-book map from ebook position to audiobook time and runs the aligner as a background job. **No client uses it yet** (the React client is Phase 3; the Vue client is out of scope).
+
+- `server/models/EbookSyncMap.js` — new table `ebookSyncMaps` (created by `sequelize.sync()`; no migration, as with `AnthologyStory`). One row per library item, cascade-deleted with it. The map itself is a JSON column (`data`), so its shape can change without altering the table.
+- `server/utils/syncMap.js` — validator. Accepts only the version 1 format and keeps only known fields. Checks: positions inside each section and not overlapping, times non-decreasing and inside the audio, section hrefs exist in the EPUB, audio length within 5 s of the book's, and (when the map lists audio files) file count and start offsets match the book's tracks within 1 s. A map that fails is rejected, never stored.
+- `server/managers/EbookSyncManager.js` — runs the command in `EPUB_SYNC_COMMAND` (`<command> sync <epub> <audio...> --offsets-ms … --export <file> --no-db --json-events …`), reads its JSON-lines progress into a `Task`, one job at a time with a queue, lowered priority, timeout (`EPUB_SYNC_TIMEOUT_MINUTES`, default 720), SIGTERM then SIGKILL on cancel, models cached under `<metadata>/syncmaps/models` (`HF_HOME`). Without `EPUB_SYNC_COMMAND` generation is off and the status says so; uploads still work. `EPUB_SYNC_LANGUAGE` (default `eng`) and `EPUB_SYNC_MODEL` (default `small`) set the defaults.
+- Routes (`LibraryItemController`, same item access checks as the rest): `GET /api/items/:id/sync-map` (gzip if accepted; 404 if none; includes a `status` with the stale flag), `GET …/sync-map/status`, and **admin only** `PUT …/sync-map` (upload), `DELETE …/sync-map`, `POST …/sync-map/generate`, `DELETE …/sync-map/generate` (cancel). Admin is checked in the handlers because `LibraryItemController.middleware` checks only `canUpdate`/`canDelete`.
+- Stale maps are kept and flagged (`staleReasons`: `ebook` when the ebook file's inode changed, `audio` when the length differs by more than 5 s), not deleted.
+- **Not done:** the Docker image cannot run the aligner (Alpine has no PyTorch wheels), so generating inside the container needs a separate packaging decision. Pending jobs are not stopped when the server shuts down.
+
+Verified with 30 new unit tests (validator; manager with a fake command: success, tool error, rejected map, missing command, queue, cancel running and queued; controller permissions, stale detection, gzip, upload, cascade delete), the full server suite (767 passing), lint, and one run of the real tool through the manager on the 198-minute test book with a cached transcript: stored, coverage 0.9843, 18 sections, all section hrefs found in the EPUB. Not verified: a real multi-file audiobook, a real run without the transcript cache, any other book.
+
 ---
 
 ## 2. Tooling and infrastructure

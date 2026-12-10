@@ -86,6 +86,8 @@ class ApiRouter {
     this.abMergeManager = Server.abMergeManager
     /** @type {import('../managers/SplitManager')} */
     this.splitManager = Server.splitManager
+    /** @type {import('../managers/EbookSyncManager')} */
+    this.ebookSyncManager = Server.ebookSyncManager
     /** @type {import('../managers/BackupManager')} */
     this.backupManager = Server.backupManager
     /** @type {import('../managers/PodcastManager')} */
@@ -153,6 +155,13 @@ class ApiRouter {
     this.router.delete('/items/:id', LibraryItemController.middleware.bind(this), LibraryItemController.delete.bind(this))
     this.router.get('/items/:id/stories', LibraryItemController.middleware.bind(this), forkRoute(LibraryItemController.getStories.bind(this)))
     this.router.patch('/items/:id/stories', LibraryItemController.middleware.bind(this), forkRoute(LibraryItemController.updateStories.bind(this)))
+    // Ebook <-> audiobook sync maps (fork). Writes are admin only, checked in the handlers.
+    this.router.get('/items/:id/sync-map', LibraryItemController.middleware.bind(this), forkRoute(LibraryItemController.getSyncMap.bind(this)))
+    this.router.get('/items/:id/sync-map/status', LibraryItemController.middleware.bind(this), forkRoute(LibraryItemController.getSyncMapStatus.bind(this)))
+    this.router.put('/items/:id/sync-map', LibraryItemController.middleware.bind(this), forkRoute(LibraryItemController.uploadSyncMap.bind(this)))
+    this.router.delete('/items/:id/sync-map', LibraryItemController.middleware.bind(this), forkRoute(LibraryItemController.deleteSyncMap.bind(this)))
+    this.router.post('/items/:id/sync-map/generate', LibraryItemController.middleware.bind(this), forkRoute(LibraryItemController.generateSyncMap.bind(this)))
+    this.router.delete('/items/:id/sync-map/generate', LibraryItemController.middleware.bind(this), forkRoute(LibraryItemController.cancelSyncMap.bind(this)))
     this.router.get('/items/:id/download', LibraryItemController.middleware.bind(this), LibraryItemController.download.bind(this))
     this.router.patch('/items/:id/media', LibraryItemController.middleware.bind(this), LibraryItemController.updateMedia.bind(this))
     this.router.get('/items/:id/cover', LibraryItemController.getCover.bind(this))

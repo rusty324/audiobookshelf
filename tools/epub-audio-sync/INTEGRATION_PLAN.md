@@ -1,6 +1,6 @@
 # Integration plan: ebook ↔ audiobook sync in the server and React client
 
-Status: **decisions made (see "Decisions"), implementation not started.** Scope as agreed: the React client only (not the
+Status: **decisions made (see "Decisions"). Phase 1 (tool) and Phase 2 (server) are done; Phase 3 (React client) is not started.** Scope as agreed: the React client only (not the
 Vue client), and **no follow mode** (no auto-scrolling or sentence highlighting
 while audio plays). Sync is by explicit jumps: *Listen from here* and
 *Read from here*.
