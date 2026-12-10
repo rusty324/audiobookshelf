@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>epub-audio-sync</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f4f5f7; --fg:#1c1f24; --card:#fff; --line:#d5d9e0; --muted:#5d6672; --accent:#2f6fe4; --ok:#1d8a4a; --warn:#b26a00; --bad:#c0352b; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16181c; --fg:#e8eaee; --card:#21242a; --line:#3a3f48; --muted:#9aa3b0; --accent:#6c9cff; --ok:#46c27a; --warn:#e0a040; --bad:#ff7a70; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  main { max-width: 860px; margin: 0 auto; padding: 20px 16px 60px; }
+  h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 0 0 12px; }
+  .sub { color: var(--muted); margin: 0 0 16px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  label { display:block; font-weight:600; margin:12px 0 4px; } label.inline { display:flex; align-items:center; gap:8px; font-weight:400; margin:8px 0; }
+  input[type=text], input[type=password], input[type=number], select { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); font:inherit; }
+  .row { display:flex; gap:8px; align-items:center; } .row > input { flex:1; }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap: 0 16px; } @media (max-width:640px) { .grid { grid-template-columns:1fr; } }
+  button { padding:8px 14px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--fg); font:inherit; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--accent); } button:disabled { opacity:.5; cursor:not-allowed; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; } button.danger { color:var(--bad); }
+  .hint { color:var(--muted); font-size:13px; margin:4px 0 0; }
+  .banner { padding:8px 12px; border-radius:6px; margin:0 0 12px; border:1px solid var(--line); font-size:14px; } .banner.warn { border-color:var(--warn); color:var(--warn); } .banner.bad { border-color:var(--bad); color:var(--bad); } .banner.ok { border-color:var(--ok); color:var(--ok); }
+  ol.files { list-style:none; padding:0; margin:8px 0 0; } ol.files li { display:flex; gap:6px; align-items:center; padding:4px 0; border-bottom:1px solid var(--line); } ol.files li span { flex:1; overflow-wrap:anywhere; }
+  .bar { height:18px; background:var(--bg); border:1px solid var(--line); border-radius:9px; overflow:hidden; margin:8px 0; } .bar > div { height:100%; width:0; background:var(--accent); transition:width .4s; }
+  .bar.done > div { background:var(--ok); } .bar.error > div { background:var(--bad); }
+  pre { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:8px; max-height:200px; overflow:auto; font-size:12px; white-space:pre-wrap; margin:8px 0 0; }
+  .status { font-weight:600; }
+  dialog { border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--fg); width:min(680px, 94vw); padding:16px; } dialog::backdrop { background:rgba(0,0,0,.45); }
+  .list { max-height:320px; overflow:auto; border:1px solid var(--line); border-radius:6px; margin:8px 0; } .list div { display:flex; gap:8px; padding:6px 10px; cursor:pointer; border-bottom:1px solid var(--line); } .list div:hover { background:var(--bg); } .list div .size { margin-left:auto; color:var(--muted); white-space:nowrap; }
+  .results div { cursor:pointer; padding:6px 10px; border-bottom:1px solid var(--line); } .results div[aria-selected=true] { background:var(--accent); color:#fff; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>epub-audio-sync</h1>
+  <p class="sub">Make an ebook&nbsp;↔&nbsp;audiobook sync map on this computer, then upload it to your Audiobookshelf server. Your ebook and audio stay on this computer. The only network use is the first-run download of the speech models and the upload you start.</p>
+  <div id="env"></div>
+
+  <section id="s-files">
+    <h2>1. Files</h2>
+    <label for="epub">EPUB</label>
+    <div class="row"><input type="text" id="epub" placeholder="Choose the ebook (.epub)"><button id="pick-epub" type="button">Browse…</button></div>
+    <label>Audio files <span class="hint" style="font-weight:400">in playing order; several files form one timeline</span></label>
+    <ol class="files" id="audio-list"></ol>
+    <div class="row" style="margin-top:8px"><button id="pick-audio" type="button">Add audio files…</button><span class="hint" id="audio-hint"></span></div>
+    <label for="output">Save the sync map as</label>
+    <div class="row"><input type="text" id="output" placeholder="Pick the EPUB first, or type a path ending in .json"><button id="pick-out" type="button">Folder…</button></div>
+  </section>
+
+  <section id="s-settings">
+    <h2>2. Settings</h2>
+    <label for="preset">Preset</label>
+    <select id="preset"></select>
+    <p class="hint" id="preset-desc"></p>
+    <div class="grid">
+      <div><label for="model">Whisper model</label><select id="model"></select></div>
+      <div><label for="device">Device</label><select id="device"></select></div>
+      <div><label for="compute">Compute type</label><select id="compute"></select></div>
+      <div><label for="language">Language (ISO 639-3)</label><input type="text" id="language" maxlength="3"></div>
+      <div><label for="cov">Minimum sentence match: <span id="cov-val"></span></label><input type="range" id="cov" min="0" max="1" step="0.05"><p class="hint">A sentence needs this share of its words found in the transcript to get a time. Lower keeps more sentences but risks wrong times.</p></div>
+    </div>
+    <label class="inline"><input type="checkbox" id="reuse"> Reuse the transcript if this exact audio, model and language was already transcribed (much faster re-runs)</label>
+  </section>
+
+  <section id="s-run">
+    <h2>3. Make the map</h2>
+    <div class="row"><button id="start" class="primary" type="button">Start</button><button id="cancel" class="danger hidden" type="button">Cancel</button><span class="status" id="status"></span></div>
+    <div class="bar" id="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Progress"><div></div></div>
+    <div class="hint" id="detail"></div>
+    <div id="result"></div>
+    <details><summary class="hint">Log</summary><pre id="log"></pre></details>
+  </section>
+
+  <section id="s-upload">
+    <h2>4. Upload to Audiobookshelf</h2>
+    <p class="hint">Needs an admin account. Create an API token in your server's settings (Users → your account).</p>
+    <label for="map">Sync map file</label>
+    <div class="row"><input type="text" id="map" placeholder="Filled in after step 3, or choose an existing map"><button id="pick-map" type="button">Browse…</button></div>
+    <div class="grid">
+      <div><label for="server">Server address</label><input type="text" id="server" placeholder="http://192.168.1.10:13378"></div>
+      <div><label for="token">API token</label><input type="password" id="token" autocomplete="off"></div>
+    </div>
+    <label class="inline"><input type="checkbox" id="remember"> Remember the address and token in this browser</label>
+    <div class="row"><button id="connect" type="button">Connect</button><span class="hint" id="connect-msg"></span></div>
+    <div id="find" class="hidden">
+      <label for="library">Library</label><select id="library"></select>
+      <label for="q">Find the book</label>
+      <div class="row"><input type="text" id="q" placeholder="Title or author"><button id="search" type="button">Search</button></div>
+      <div class="list results" id="results" role="listbox"></div>
+      <div class="row"><button id="upload" class="primary" type="button" disabled>Upload map to the selected book</button></div>
+      <div id="upload-msg" style="margin-top:8px"></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="picker">
+  <h2 id="picker-title">Choose</h2>
+  <div class="row"><button id="pk-up" type="button">↑ Up</button><input type="text" id="pk-path" aria-label="Current folder"><button id="pk-go" type="button">Go</button></div>
+  <div class="list" id="pk-list" role="listbox"></div>
+  <div class="hint" id="pk-msg"></div>
+  <div class="row" style="justify-content:flex-end"><button id="pk-cancel" type="button">Cancel</button><button id="pk-ok" class="primary" type="button">Select</button></div>
+</dialog>
+
+<script>
+'use strict'
+const $ = (id) => document.getElementById(id)
+const TOKEN = new URLSearchParams(location.search).get('t') || ''
+let CONFIG = null
+let audio = []
+let pollTimer = null
+let selectedItem = null
+
+async function api(method, path, body) {
+  const res = await fetch(path, { method, headers: { 'X-GUI-Token': TOKEN, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`)
+  return data
+}
+const fmtSize = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : n >= 1e3 ? Math.round(n / 1e3) + ' KB' : n + ' B')
+const fmtTime = (s) => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return (h ? h + 'h ' : '') + m + 'm ' + (s % 60) + 's' }
+const baseName = (p) => p.split(/[\\/]/).pop()
+const dirName = (p) => p.slice(0, Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')))
+const sep = () => (CONFIG.platform === 'nt' ? '\\' : '/')
+function el(tag, props = {}, ...kids) { const e = document.createElement(tag); Object.assign(e, props); kids.forEach((k) => e.append(k)); return e }
+
+// ---- file picker ----------------------------------------------------------
+const picker = { resolve: null, mode: 'file', kind: 'any', path: '', selected: new Set(), parent: null }
+function pickFiles({ title, kind, multi, dir }) {
+  picker.mode = dir ? 'dir' : multi ? 'files' : 'file'
+  picker.kind = dir ? 'dir' : kind
+  picker.selected = new Set()
+  $('picker-title').textContent = title
+  $('pk-ok').textContent = dir ? 'Use this folder' : 'Select'
+  $('pk-ok').disabled = !dir
+  $('picker').showModal()
+  return new Promise((resolve) => { picker.resolve = resolve; browse(picker.startPath || '') })
+}
+async function browse(path) {
+  try {
+    const data = await api('GET', `/api/fs?path=${encodeURIComponent(path)}&kind=${picker.kind}`)
+    picker.path = data.path; picker.parent = data.parent; picker.startPath = data.path === '@drives' ? '' : data.path
+    $('pk-path').value = data.path === '@drives' ? '' : data.path
+    $('pk-up').disabled = !data.parent
+    $('pk-msg').textContent = ''
+    const list = $('pk-list'); list.replaceChildren()
+    if (!data.entries.length) list.append(el('div', { textContent: '(nothing here)' }))
+    for (const e of data.entries) {
+      const row = el('div', { role: 'option' }, el('span', { textContent: (e.isDir ? '📁 ' : '') + e.name }), el('span', { className: 'size', textContent: e.isDir ? '' : fmtSize(e.size) }))
+      row.onclick = () => {
+        if (e.isDir) return browse(e.path)
+        if (picker.mode === 'file') return done([e.path])
+        picker.selected.has(e.path) ? picker.selected.delete(e.path) : picker.selected.add(e.path)
+        row.style.background = picker.selected.has(e.path) ? 'var(--bg)' : ''
+        row.firstChild.textContent = (picker.selected.has(e.path) ? '☑ ' : '☐ ') + e.name
+        $('pk-ok').disabled = !picker.selected.size
+      }
+      if (!e.isDir && picker.mode === 'files') row.firstChild.textContent = '☐ ' + e.name
+      list.append(row)
+    }
+  } catch (err) { $('pk-msg').textContent = err.message }
+}
+function done(paths) { $('picker').close(); const r = picker.resolve; picker.resolve = null; if (r) r(paths) }
+$('pk-up').onclick = () => picker.parent != null && browse(picker.parent)
+$('pk-go').onclick = () => browse($('pk-path').value.trim())
+$('pk-path').onkeydown = (e) => { if (e.key === 'Enter') browse($('pk-path').value.trim()) }
+$('pk-cancel').onclick = () => done(null)
+$('picker').addEventListener('cancel', () => { picker.resolve && picker.resolve(null); picker.resolve = null })
+$('pk-ok').onclick = () => done(picker.mode === 'dir' ? [picker.path] : [...picker.selected].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })))
+
+// ---- files section ------------------------------------------------------
+function suggestOutput() {
+  const epub = $('epub').value.trim()
+  if (!epub || $('output').dataset.edited === '1') return
+  $('output').value = epub.replace(/\.epub$/i, '') + '.syncmap.json'
+}
+$('output').addEventListener('input', () => { $('output').dataset.edited = '1' })
+$('epub').addEventListener('change', suggestOutput)
+$('pick-epub').onclick = async () => {
+  const r = await pickFiles({ title: 'Choose the EPUB', kind: 'epub' }); if (!r) return
+  $('epub').value = r[0]; suggestOutput()
+}
+$('pick-audio').onclick = async () => {
+  const r = await pickFiles({ title: 'Choose the audio files (click each one)', kind: 'audio', multi: true }); if (!r) return
+  for (const p of r) if (!audio.includes(p)) audio.push(p)
+  renderAudio()
+}
+$('pick-out').onclick = async () => {
+  const r = await pickFiles({ title: 'Choose the folder for the sync map', dir: true }); if (!r) return
+  const name = baseName($('output').value.trim() || 'book.syncmap.json')
+  $('output').value = r[0] + (r[0].endsWith(sep()) ? '' : sep()) + name; $('output').dataset.edited = '1'
+}
+function renderAudio() {
+  const ol = $('audio-list'); ol.replaceChildren()
+  audio.forEach((p, i) => {
+    const li = el('li', {}, el('span', { textContent: p }))
+    const mk = (txt, label, fn, dis) => { const b = el('button', { type: 'button', textContent: txt, title: label, disabled: dis }); b.setAttribute('aria-label', label); b.onclick = fn; return b }
+    li.append(mk('↑', 'Move up', () => { [audio[i - 1], audio[i]] = [audio[i], audio[i - 1]]; renderAudio() }, i === 0),
+      mk('↓', 'Move down', () => { [audio[i + 1], audio[i]] = [audio[i], audio[i + 1]]; renderAudio() }, i === audio.length - 1),
+      mk('✕', 'Remove', () => { audio.splice(i, 1); renderAudio() }))
+    ol.append(li)
+  })
+  $('audio-hint').textContent = audio.length > 1 ? 'Check the order: the first file starts the book.' : ''
+}
+
+// ---- settings -------------------------------------------------------------
+function fillSelect(sel, values) { sel.replaceChildren(...values.map((v) => el('option', { value: v, textContent: v }))) }
+function applyPreset(id) {
+  const p = CONFIG.presets.find((x) => x.id === id)
+  $('preset-desc').textContent = p ? p.description : 'Your own combination of the options below.'
+  if (!p) return
+  $('model').value = p.options.whisperModel; $('device').value = p.options.device; $('compute').value = p.options.computeType
+  updateEnvWarning()
+}
+function markCustom() {
+  const cur = { whisperModel: $('model').value, device: $('device').value, computeType: $('compute').value }
+  const match = CONFIG.presets.find((p) => Object.keys(cur).every((k) => p.options[k] === cur[k]))
+  $('preset').value = match ? match.id : 'custom'
+  $('preset-desc').textContent = match ? match.description : 'Your own combination of the options below.'
+  updateEnvWarning()
+}
+$('preset').onchange = () => applyPreset($('preset').value)
+for (const id of ['model', 'device', 'compute']) $(id).onchange = markCustom
+$('cov').oninput = () => { $('cov-val').textContent = Number($('cov').value).toFixed(2) }
+function updateEnvWarning() {
+  const env = CONFIG.environment, box = $('env'); box.replaceChildren()
+  const add = (cls, text) => box.append(el('div', { className: 'banner ' + cls, textContent: text }))
+  if (!env) return add('', 'Checking this computer (ffmpeg, WhisperX, GPU)…')
+  if (!env.ffmpeg) add('bad', 'ffmpeg was not found on PATH. Install it first; the tool needs it to read the audio.')
+  if (!env.whisperx) add('bad', 'WhisperX is not installed in this Python. Run: pip install -r requirements-align.txt')
+  if (env.whisperx && env.ffmpeg) add('ok', env.cuda ? `Ready. GPU found: ${env.gpu}.` : 'Ready. No CUDA GPU found, so only the CPU presets will work.')
+  if ($('device').value === 'cuda' && env.cuda === false) add('warn', 'This preset uses the GPU but PyTorch reports no CUDA GPU in this Python. The run will fail; pick a CPU preset or install CUDA-enabled PyTorch.')
+}
+
+// ---- running --------------------------------------------------------------
+const STAGES = { starting: 'Starting (loading models can take a minute)', transcribe: 'Transcribing the audio', align: 'Timing each word', match: 'Matching the transcript to the ebook' }
+function render(job) {
+  const running = job.state === 'running'
+  $('start').disabled = running; $('cancel').classList.toggle('hidden', !running)
+  const bar = $('bar'); bar.className = 'bar' + (job.state === 'done' ? ' done' : job.state === 'error' ? ' error' : '')
+  const pct = job.state === 'idle' ? 0 : job.percent || 0
+  bar.firstChild.style.width = pct + '%'; bar.setAttribute('aria-valuenow', String(pct))
+  const status = { idle: '', running: `${pct}%`, done: 'Done', error: 'Failed', canceled: 'Canceled' }[job.state]
+  $('status').textContent = status
+  let detail = ''
+  if (running) detail = `${STAGES[job.stage] || job.stage}${job.files > 1 ? ` · file ${job.file} of ${job.files}` : ''} · ${fmtTime(job.elapsedSec || 0)} elapsed`
+  else if (job.state === 'error') detail = job.error || ''
+  else if (job.state === 'done') detail = `Finished in ${fmtTime(job.elapsedSec || 0)}.`
+  $('detail').textContent = detail
+  const result = $('result'); result.replaceChildren()
+  if (job.state === 'done' && job.result) {
+    const r = job.result
+    result.append(el('div', { className: 'banner ' + (r.coverage >= 0.9 ? 'ok' : 'warn'), textContent: `${r.timed} of ${r.sentences} sentences timed (${Math.round(r.coverage * 100)}%). Saved to ${job.output}` + (r.coverage < 0.9 ? '. Coverage is low; the narration may differ from the text, or the wrong files were chosen.' : '') }))
+    $('map').value = job.output
+  }
+  $('log').textContent = (job.log || []).join('\n')
+  if (running && !pollTimer) pollTimer = setInterval(poll, 1000)
+  if (!running && pollTimer) { clearInterval(pollTimer); pollTimer = null }
+}
+async function poll() { try { render(await api('GET', '/api/job')) } catch (e) { $('detail').textContent = e.message } }
+$('start').onclick = async () => {
+  $('result').replaceChildren(); $('detail').textContent = ''
+  try {
+    render(await api('POST', '/api/job', {
+      epub: $('epub').value.trim(), audio, output: $('output').value.trim(),
+      options: { whisperModel: $('model').value, device: $('device').value, computeType: $('compute').value, language: $('language').value, minCoverage: Number($('cov').value), reuseTranscript: $('reuse').checked },
+    }))
+  } catch (e) { $('detail').textContent = e.message; $('bar').className = 'bar error' }
+}
+$('cancel').onclick = async () => { try { render(await api('DELETE', '/api/job')) } catch (e) { $('detail').textContent = e.message } }
+
+// ---- upload ---------------------------------------------------------------
+$('pick-map').onclick = async () => { const r = await pickFiles({ title: 'Choose a sync map (.json)', kind: 'json' }); if (r) $('map').value = r[0] }
+const creds = () => ({ server: $('server').value.trim(), token: $('token').value.trim() })
+$('connect').onclick = async () => {
+  $('connect-msg').textContent = 'Connecting…'; $('connect-msg').className = 'hint'
+  try {
+    const { libraries } = await api('POST', '/api/abs/libraries', creds())
+    if (!libraries.length) throw new Error('That account has no book libraries')
+    $('library').replaceChildren(...libraries.map((l) => el('option', { value: l.id, textContent: l.name })))
+    $('find').classList.remove('hidden'); $('connect-msg').textContent = 'Connected.'
+    if ($('remember').checked) localStorage.setItem('ebsync.abs', JSON.stringify(creds())); else localStorage.removeItem('ebsync.abs')
+  } catch (e) { $('connect-msg').textContent = e.message; $('find').classList.add('hidden') }
+}
+async function search() {
+  selectedItem = null; $('upload').disabled = true
+  const box = $('results'); box.replaceChildren(el('div', { textContent: 'Searching…' }))
+  try {
+    const { items } = await api('POST', '/api/abs/search', { ...creds(), libraryId: $('library').value, q: $('q').value.trim() })
+    box.replaceChildren(...(items.length ? items.map((it) => {
+      const row = el('div', { role: 'option', textContent: `${it.title}${it.author ? ' — ' + it.author : ''}${it.hasEbook ? '' : '  (no ebook file)'}` })
+      row.onclick = () => { box.querySelectorAll('div').forEach((d) => d.setAttribute('aria-selected', 'false')); row.setAttribute('aria-selected', 'true'); selectedItem = it; $('upload').disabled = false }
+      return row
+    }) : [el('div', { textContent: 'No matches' })]))
+  } catch (e) { box.replaceChildren(el('div', { textContent: e.message })) }
+}
+$('search').onclick = search
+$('q').onkeydown = (e) => { if (e.key === 'Enter') search() }
+$('upload').onclick = async () => {
+  const msg = $('upload-msg'); msg.replaceChildren(); $('upload').disabled = true
+  try {
+    const info = await api('POST', '/api/map-info', { path: $('map').value.trim() })
+    const st = await api('POST', '/api/abs/upload', { ...creds(), itemId: selectedItem.id, path: info.path })
+    const c = st.coverage ?? (st.map && st.map.coverage)
+    const cov = c != null ? ` Coverage ${Math.round(c * 100)}%.` : ''
+    msg.append(el('div', { className: 'banner ok', textContent: `Uploaded to “${selectedItem.title}”.${cov} Open the book in Audiobookshelf to use Listen from here / Read from here.` }))
+  } catch (e) { msg.append(el('div', { className: 'banner bad', textContent: e.message })) }
+  $('upload').disabled = !selectedItem
+}
+
+// ---- start-up ---------------------------------------------------------------
+;(async () => {
+  try {
+    CONFIG = await api('GET', '/api/config')
+  } catch (e) { document.body.prepend(el('div', { className: 'banner bad', textContent: e.message })); return }
+  $('preset').replaceChildren(...CONFIG.presets.map((p) => el('option', { value: p.id, textContent: p.label })), el('option', { value: 'custom', textContent: 'Custom' }))
+  fillSelect($('model'), CONFIG.models); fillSelect($('device'), CONFIG.devices); fillSelect($('compute'), CONFIG.computeTypes)
+  $('language').value = CONFIG.defaults.language; $('cov').value = CONFIG.defaults.minCoverage; $('cov').oninput(); $('reuse').checked = CONFIG.defaults.reuseTranscript
+  $('preset').value = CONFIG.defaultPreset; applyPreset(CONFIG.defaultPreset)
+  const saved = JSON.parse(localStorage.getItem('ebsync.abs') || 'null')
+  if (saved) { $('server').value = saved.server || ''; $('token').value = saved.token || ''; $('remember').checked = true }
+  renderAudio(); updateEnvWarning(); render(await api('GET', '/api/job'))
+  // The environment probe imports PyTorch and can take a while: re-check until it answers.
+  const t = setInterval(async () => { if (CONFIG.environment) return clearInterval(t); CONFIG = { ...CONFIG, environment: (await api('GET', '/api/config')).environment }; updateEnvWarning() }, 2000)
+})()
+</script>
+</body>
+</html>
