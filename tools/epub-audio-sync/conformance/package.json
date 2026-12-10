@@ -1,2 +1,11 @@
-{ "name": "epub-audio-sync-conformance", "private": true, "type": "module",
-  "dependencies": { "jsdom": "^26.0.0", "jszip": "^3.10.1" } }
+{
+  "name": "epub-audio-sync-conformance",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "jsdom": "^26.0.0",
+    "jszip": "^3.10.1",
+    "esbuild": "^0.25.0",
+    "playwright": "^1.50.0"
+  }
+}
