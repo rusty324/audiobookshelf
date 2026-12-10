@@ -15,9 +15,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-from typing import List, Tuple
+from typing import List, NamedTuple, Tuple
 
-from .models import TextFragment
+from .models import Section, TextFragment
 
 log = logging.getLogger(__name__)
 
@@ -138,19 +138,29 @@ def _iter_documents_in_spine_order(book):
     return ordered or docs
 
 
-def extract_text(book) -> str:
-    """Concatenate normalized document text across the spine into one string."""
+def extract_sections(book) -> List[Section]:
+    """Visible body text of every spine document, in reading order.
+
+    Only ``<body>`` is read (a reader shows the body, not ``<head><title>``), and
+    ``script``/``style`` are dropped. Documents with no text are kept (with empty
+    text) so the section list lines up with the reader's.
+    """
     from bs4 import BeautifulSoup
 
-    chunks: List[str] = []
+    sections: List[Section] = []
     for item in _iter_documents_in_spine_order(book):
         soup = BeautifulSoup(item.get_content(), "html.parser")
         for tag in soup(["script", "style"]):
             tag.decompose()
-        text = normalize_whitespace(soup.get_text(separator=" "))
-        if text:
-            chunks.append(text)
-    return normalize_whitespace(" ".join(chunks))
+        root = soup.body or soup
+        text = normalize_whitespace(root.get_text(separator=" "))
+        sections.append(Section(href=item.get_name(), text=text))
+    return sections
+
+
+def extract_text(book) -> str:
+    """Concatenate normalized document text across the spine into one string."""
+    return normalize_whitespace(" ".join(s.text for s in extract_sections(book) if s.text))
 
 
 def get_title(book, epub_path: str) -> str:
@@ -166,10 +176,15 @@ def get_title(book, epub_path: str) -> str:
     return os.path.splitext(os.path.basename(epub_path))[0]
 
 
-def parse_epub(
-    epub_path: str, language: str = "en"
-) -> Tuple[str, List[TextFragment], str]:
-    """Parse an EPUB into ``(title, fragments, canonical_text)``.
+class ParsedEpub(NamedTuple):
+    title: str
+    fragments: List[TextFragment]
+    canonical_text: str
+    sections: List[Section]
+
+
+def parse_epub_full(epub_path: str, language: str = "en") -> ParsedEpub:
+    """Parse an EPUB into title, sentence fragments, canonical text and sections.
 
     ``language`` is a 2-letter code for sentence segmentation (see
     :func:`to_iso2`). Requires ``ebooklib`` and ``beautifulsoup4``.
@@ -178,8 +193,17 @@ def parse_epub(
 
     book = epub.read_epub(epub_path)
     title = get_title(book, epub_path)
-    full_text = extract_text(book)
+    sections = extract_sections(book)
+    full_text = normalize_whitespace(" ".join(s.text for s in sections if s.text))
     sentences = split_sentences(full_text, language=language)
     canonical_text, fragments = build_fragments(sentences)
     log.info("Parsed %d sentence fragments from %s", len(fragments), epub_path)
-    return title, fragments, canonical_text
+    return ParsedEpub(title, fragments, canonical_text, sections)
+
+
+def parse_epub(
+    epub_path: str, language: str = "en"
+) -> Tuple[str, List[TextFragment], str]:
+    """Parse an EPUB into ``(title, fragments, canonical_text)``."""
+    parsed = parse_epub_full(epub_path, language)
+    return parsed.title, parsed.fragments, parsed.canonical_text

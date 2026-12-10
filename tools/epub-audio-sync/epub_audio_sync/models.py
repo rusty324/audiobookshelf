@@ -25,6 +25,38 @@ class TextFragment:
     char_end: int
 
 
+@dataclass(frozen=True)
+class Section:
+    """One EPUB spine document: its path inside the package and its text.
+
+    ``href`` is the manifest path relative to the package file. It is the same
+    string ebooklib calls ``get_name()`` and foliate-js calls ``section.id``, so a
+    reader can find the section by it. ``text`` is whitespace-normalized visible
+    text of the document body.
+    """
+
+    href: str
+    text: str
+
+    @property
+    def ns_length(self) -> int:
+        """Number of non-whitespace characters (the unit sync positions use)."""
+        return sum(1 for c in self.text if not c.isspace())
+
+
+@dataclass(frozen=True)
+class AudioFile:
+    """One audiobook file on the combined timeline.
+
+    ``offset_ms`` is where this file starts within the whole audiobook, so a time
+    inside the file maps to ``offset_ms + time_in_file``.
+    """
+
+    path: str
+    offset_ms: int
+    duration_ms: int
+
+
 @dataclass
 class SyncFragment:
     """A mapping between a character range and an audio time range (ms)."""

@@ -358,12 +358,12 @@ Verified with 11 tests in `test/server/clientPlugins/chapterCsv.test.js`, which 
 
 ### EPUB ↔ audiobook sync CLI (PRs #7, #8, #46, #47 — `77ca2e3`, `3b9711d`, plus the WhisperX switch)
 
-Standalone Python 3.10+ tool at `tools/epub-audio-sync/` that aligns an EPUB to its audiobook and maps character offsets to audio timestamps (Whispersync-style). Entirely self-contained — shares nothing with the Node codebase and does not affect the server.
+Standalone Python 3.10+ tool at `tools/epub-audio-sync/` that aligns an EPUB to its audiobook and maps character offsets to audio timestamps (Whispersync-style). Multi-file audio, a section-based JSON export (`--export`) and a JSON-lines progress mode (`--json-events`) exist for the planned server integration (see `INTEGRATION_PLAN.md`). Entirely self-contained — shares nothing with the Node codebase and does not affect the server.
 
 - Pipeline: `epub_parser.py` (ebooklib + BeautifulSoup + pysbd) → `aligner.py` (WhisperX transcription, then `match_fragments` matches transcript words to EPUB words) → `db.py` (stdlib sqlite3) → `cli.py` (argparse).
 - **Aeneas was removed.** The tool first used Aeneas (TTS + DTW forced alignment). On a real 198-minute book run as one task it drifted from ~1 s off at the start to ~4 min off by the end, and it pinned the first sentence to 0 s because of a spoken intro not in the EPUB. WhisperX timed 98.4% of sentences in 28 min on CPU. A `compare` command and an `--aligner` switch existed briefly and were removed with it. Details and caveats are in the tool's README.
 - Skipped or altered passages are left untimed rather than misaligned. `transcribe()` falls back to a whole-segment sentence splitter when NLTK Punkt data cannot be loaded; word times are unaffected.
-- Tests: `tools/epub-audio-sync/tests/` — 33 passing, runnable without the heavy WhisperX stack. The WhisperX transcription itself has been exercised on one book only.
+- Tests: `tools/epub-audio-sync/tests/` — 44 passing, runnable without the heavy WhisperX stack. The WhisperX transcription itself has been exercised on one book only.
 
 ---
 
