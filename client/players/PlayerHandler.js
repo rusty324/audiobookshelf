@@ -21,6 +21,7 @@ export default class PlayerHandler {
     this.failedProgressSyncs = 0
     this.lastSyncTime = 0
     this.listeningTimeSinceSync = 0
+    this.savedPosition = 0 // Fork: the position the server has saved for this session
 
     this.playInterval = null
 
@@ -238,6 +239,8 @@ export default class PlayerHandler {
 
   prepareSession(session) {
     this.failedProgressSyncs = 0
+    // Fork: the position the server has saved, so closing knows whether there is anything new to send
+    this.savedPosition = session.currentTime || 0
     this.startTime = this.startTimeOverride !== undefined ? this.startTimeOverride : session.currentTime
     this.setSessionId(session.id)
     this.displayTitle = session.displayTitle
@@ -316,11 +319,16 @@ export default class PlayerHandler {
     let syncData = null
     if (this.player) {
       const listeningTimeToAdd = Math.max(0, Math.floor(this.listeningTimeSinceSync))
-      // When opening player and quickly closing dont save progress
-      if (listeningTimeToAdd > 20) {
+      const currentTime = this.getCurrentTime()
+      // Fork: always save the position on close (upstream only did after 20 s of listening since
+      // the last sync, so up to 20 s could be lost). Skipped only when nothing was played and the
+      // position did not move: then there is nothing new, and a sync would still clear "hide from
+      // Continue Listening".
+      const moved = Math.abs(currentTime - (this.savedPosition || 0)) >= 1
+      if (listeningTimeToAdd > 0 || moved) {
         syncData = {
           timeListened: listeningTimeToAdd,
-          currentTime: this.getCurrentTime()
+          currentTime
         }
       }
     }
@@ -425,6 +433,7 @@ export default class PlayerHandler {
     if (diffSinceLastSync < 1) return
 
     this.lastSyncTime = currentTime
+    this.savedPosition = currentTime
     const listeningTimeToAdd = Math.max(0, Math.floor(this.listeningTimeSinceSync))
     const syncData = {
       timeListened: listeningTimeToAdd,

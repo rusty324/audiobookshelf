@@ -400,6 +400,16 @@ Verified with 30 new unit tests (validator; manager with a fake command: success
 
 ---
 
+### Position saved on every close
+
+Upstream sent the playback position when the player closed only if more than 20 seconds of listening had passed since the last sync. Otherwise the server kept the last periodic sync, so up to about 20 seconds could be lost. Both clients had this rule, in `PlayerHandler.sendCloseSession` (Vue) and `usePlaybackSession.closeSession` (React).
+
+Both now send the position on every close, with one exception: nothing was played since the last sync and the position moved less than a second from what the server has saved. In that case there is nothing new to save. Any position update that moves `currentTime` also clears "hide from Continue Listening", so skipping it keeps a hidden book hidden when its player was only opened and closed. Each client tracks the saved position (`savedPosition` / `savedPositionRef`): it is set from the session when it starts and updated on each sync. The periodic sync timing is unchanged.
+
+- `client/players/PlayerHandler.js` (Vue)
+- React: `src/hooks/usePlaybackSession.ts`, with tests in `cypress/tests/components/hooks/usePlaybackSession.cy.tsx`
+- Verified in a browser on both clients: 6 seconds of play saved the position (1:40 → 1:46, previously kept at 1:40), and opening and closing the player of a hidden book without listening kept it hidden.
+
 ## 2. Tooling and infrastructure
 
 ### ESLint + CI lint gate (PR #6 — `78d9a22`)
@@ -567,7 +577,7 @@ After the first two syncs the fork's divergence stayed at exactly **19 files, +5
 
 `pnpm check`, a production build and a browser check of the player passed after the merge. The browser check covered play, pause, close, and play → close → play, with the listening log recording play and pause and progress saving on close. The component tests could not be run locally, because the Cypress binary download is blocked there, so CI is their first run.
 
-> ℹ️ **Upstream behaviour, not a merge bug:** `usePlaybackSession.closeSession` only sends the current position when more than `FIRST_SYNC_DELAY` (20 s) of listening has passed since the last sync. Closing the player sooner keeps the last periodic sync's position, so up to about 20 seconds can be lost. This has been upstream's behaviour since the hook was added (January 2026).
+> ℹ️ **Upstream behaviour, since changed in the fork:** `usePlaybackSession.closeSession` only sent the current position when more than `FIRST_SYNC_DELAY` (20 s) of listening had passed since the last sync, so up to about 20 seconds could be lost on close. Both clients now save it on every close; see [Position saved on every close](#position-saved-on-every-close).
 
 **The 2026-11-28 sync had a semantic conflict.** Upstream made `useDetailsEdit` compare arrays ignoring order, so a series list that was only reordered counted as unchanged and the fork's series move buttons stopped saving. `useDetailsEdit` gained an opt-in `orderedFields` option, and the book editor passes `['series']`; authors and tags keep upstream's behaviour. Upstream also added `seek(time, shouldSync)` with `false` for the paused player following progress from another device; that is no longer logged as a seek in the listening log.
 
