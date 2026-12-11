@@ -131,7 +131,9 @@ describe('EbookSyncManager', () => {
     await Database.sequelize.sync({ force: true })
   })
 
-  const finished = (task) => until(() => task.isFinished)
+  // A task is marked finished inside run(), before run() removes its work folder and the
+  // manager lets go of the job. Wait for both, or the next step can race the cleanup.
+  const finished = (task) => until(() => task.isFinished && manager.current?.task !== task)
 
   describe('parseCommand', () => {
     it('splits words, honours quotes and JSON arrays', () => {
