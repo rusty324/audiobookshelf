@@ -1,5 +1,6 @@
 import Hls from 'hls.js'
 import EventEmitter from 'events'
+import { VoiceBoost } from './voiceBoost'
 
 export default class LocalAudioPlayer extends EventEmitter {
   constructor(ctx) {
@@ -37,6 +38,7 @@ export default class LocalAudioPlayer extends EventEmitter {
     audioEl.style.display = 'none'
     document.body.appendChild(audioEl)
     this.player = audioEl
+    this.voiceBoost = new VoiceBoost(audioEl)
 
     this.player.addEventListener('play', this.evtPlay.bind(this))
     this.player.addEventListener('pause', this.evtPause.bind(this))
@@ -70,6 +72,8 @@ export default class LocalAudioPlayer extends EventEmitter {
   }
 
   evtPlay() {
+    // A suspended AudioContext would play silence (also covers playback started by playWhenReady)
+    this.voiceBoost?.resume()
     this.emit('stateChange', 'PLAYING')
   }
   evtPause() {
@@ -115,6 +119,10 @@ export default class LocalAudioPlayer extends EventEmitter {
 
   destroy() {
     this.destroyHlsInstance()
+    if (this.voiceBoost) {
+      this.voiceBoost.destroy()
+      this.voiceBoost = null
+    }
     if (this.player) {
       this.player.remove()
     }
@@ -245,6 +253,7 @@ export default class LocalAudioPlayer extends EventEmitter {
 
   play() {
     this.playWhenReady = true
+    this.voiceBoost?.resume()
     if (this.player) this.player.play()
   }
 
@@ -304,6 +313,11 @@ export default class LocalAudioPlayer extends EventEmitter {
   setVolume(volume) {
     if (!this.player) return
     this.player.volume = volume
+  }
+
+  /** Fork: 'off', 'light' or 'strong'; see voiceBoost.js */
+  setVoiceBoost(level) {
+    this.voiceBoost?.setLevel(level)
   }
 
   // Utils

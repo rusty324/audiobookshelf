@@ -20,7 +20,9 @@ export const state = () => ({
     jumpForwardAmount: 10,
     jumpBackwardAmount: 10,
     // Seconds to rewind when a sleep timer expires. 0 disables the rewind.
-    sleepTimerAutoRewindAmount: 60
+    sleepTimerAutoRewindAmount: 60,
+    // Fork: speech clarity processing while playing: 'off', 'light' or 'strong'
+    voiceBoost: 'off'
   }
 })
 

@@ -14,6 +14,10 @@
       <div class="flex items-center mb-4">
         <ui-select-input v-model="jumpBackwardAmount" :label="$strings.LabelJumpBackwardAmount" menuMaxHeight="250px" :items="jumpValues" @input="setJumpBackwardAmount" />
       </div>
+      <div class="mb-4">
+        <ui-select-input v-model="voiceBoost" :label="$strings.LabelVoiceBoost" menuMaxHeight="250px" :items="voiceBoostValues" @input="setVoiceBoost" />
+        <p class="text-xs text-gray-300 pt-1">{{ $strings.LabelVoiceBoostHelp }}</p>
+      </div>
       <div class="flex items-center mb-4">
         <ui-select-input v-model="playbackRateIncrementDecrement" :label="$strings.LabelPlaybackRateIncrementDecrement" menuMaxHeight="250px" :items="playbackRateIncrementDecrementValues" @input="setPlaybackRateIncrementDecrementAmount" />
       </div>
@@ -40,7 +44,13 @@ export default {
       jumpForwardAmount: 10,
       jumpBackwardAmount: 10,
       playbackRateIncrementDecrementValues: [0.1, 0.05],
-      playbackRateIncrementDecrement: 0.1
+      playbackRateIncrementDecrement: 0.1,
+      voiceBoost: 'off',
+      voiceBoostValues: [
+        { text: this.$strings.LabelVoiceBoostOff, value: 'off' },
+        { text: this.$strings.LabelVoiceBoostLight, value: 'light' },
+        { text: this.$strings.LabelVoiceBoostStrong, value: 'strong' }
+      ]
     }
   },
   computed: {
@@ -69,11 +79,16 @@ export default {
       this.playbackRateIncrementDecrement = val
       this.$store.dispatch('user/updateUserSettings', { playbackRateIncrementDecrement: val })
     },
+    setVoiceBoost(val) {
+      this.voiceBoost = val
+      this.$store.dispatch('user/updateUserSettings', { voiceBoost: val })
+    },
     settingsUpdated() {
       this.useChapterTrack = this.$store.getters['user/getUserSetting']('useChapterTrack')
       this.jumpForwardAmount = this.$store.getters['user/getUserSetting']('jumpForwardAmount')
       this.jumpBackwardAmount = this.$store.getters['user/getUserSetting']('jumpBackwardAmount')
       this.playbackRateIncrementDecrement = this.$store.getters['user/getUserSetting']('playbackRateIncrementDecrement')
+      this.voiceBoost = this.$store.getters['user/getUserSetting']('voiceBoost') || 'off'
     }
   },
   mounted() {

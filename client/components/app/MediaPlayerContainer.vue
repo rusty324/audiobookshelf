@@ -318,6 +318,10 @@ export default {
     jumpBackward() {
       this.playerHandler.jumpBackward()
     },
+    userSettingsUpdated() {
+      // Fork: Voice boost takes effect straight away, also mid-playback
+      this.playerHandler.applyVoiceBoost()
+    },
     setVolume(volume) {
       this.playerHandler.setVolume(volume)
     },
@@ -592,6 +596,7 @@ export default {
     this.$eventBus.$on('play-queue-item', this.playQueueItem)
     this.$eventBus.$on('play-item', this.playLibraryItem)
     this.$eventBus.$on('pause-item', this.pauseItem)
+    this.$eventBus.$on('user-settings', this.userSettingsUpdated)
     this.playerHandler.addPageHideListeners()
   },
   beforeDestroy() {
@@ -601,6 +606,7 @@ export default {
     this.$eventBus.$off('play-queue-item', this.playQueueItem)
     this.$eventBus.$off('play-item', this.playLibraryItem)
     this.$eventBus.$off('pause-item', this.pauseItem)
+    this.$eventBus.$off('user-settings', this.userSettingsUpdated)
     this.playerHandler.removePageHideListeners()
   }
 }
