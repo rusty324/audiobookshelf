@@ -110,6 +110,7 @@ export default class PlayerHandler {
       }
 
       this.player = new LocalAudioPlayer(this.ctx)
+      this.applyVoiceBoost()
 
       this.setPlayerListeners()
 
@@ -499,6 +500,13 @@ export default class PlayerHandler {
   setVolume(volume) {
     if (!this.player) return
     this.player.setVolume(volume)
+  }
+
+  /** Fork: apply the Voice boost setting to the local player (casting plays on the cast device, unprocessed) */
+  applyVoiceBoost() {
+    if (this.player instanceof LocalAudioPlayer) {
+      this.player.setVoiceBoost(this.ctx.$store.getters['user/getUserSetting']('voiceBoost') || 'off')
+    }
   }
 
   setPlaybackRate(playbackRate) {

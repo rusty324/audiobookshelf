@@ -410,6 +410,28 @@ Both now send the position on every close, with one exception: nothing was playe
 - React: `src/hooks/usePlaybackSession.ts`, with tests in `cypress/tests/components/hooks/usePlaybackSession.cy.tsx`
 - Verified in a browser on both clients: 6 seconds of play saved the position (1:40 → 1:46, previously kept at 1:40), and opening and closing the player of a hidden book without listening kept it hidden.
 
+### Voice boost (both clients)
+
+A "Voice boost" setting in the player settings (Off / Light / Strong, default Off) runs the audio through a Web Audio chain while playing in the browser: high-pass filter, a small cut around 300 Hz, a presence boost around 2.5–3 kHz, a compressor, make-up gain, a limiter and a 1 dB output trim. Quiet passages get louder and loud ones barely change.
+
+Measured with a speech-like test signal rendered offline in Chromium (quiet passage -30 dB, loud passage -8 dB):
+
+| Level | Quiet | Loud | Gap | Max peak |
+|---|---|---|---|---|
+| Off | -38.9 dB | -16.9 dB | 22 dB | – |
+| Light | -24.6 dB (+14) | -14.7 dB | 9.9 dB | 0.82 |
+| Strong | -18.1 dB (+21) | -15.7 dB | 2.4 dB | 0.86 |
+
+A full-scale square wave peaks at 0.78 (Light) and 0.80 (Strong), so the chain does not clip.
+
+- The setting is per browser: Vue stores it in `userSettings.voiceBoost`, React in `absPlayerSettings.voiceBoost`. It applies while playing and when changed.
+- The audio element is routed through the chain only the first time Voice boost is turned on. After that, Off connects it straight to the output, because the browser cannot undo the routing. Changing the level does not restart playback.
+- Caveats: not applied while casting (the Chromecast plays the stream itself). It needs the audio to be same-origin, which it is for books served by this server. On iPhone with the app added to the Home Screen, Web Audio can stop when the screen locks. This is not tested, so leave it Off there if playback stops in the background.
+- Vue: `client/players/voiceBoost.js` (new), `LocalAudioPlayer.js`, `PlayerHandler.js`, `components/app/MediaPlayerContainer.vue`, `components/modals/PlayerSettingsModal.vue`, `store/user.js`, `strings/en-us.json`
+- React: `src/lib/player/voiceBoost.ts` (new), `src/lib/player/LocalAudioPlayer.ts`, `src/hooks/usePlayerHandler.ts`, `src/hooks/usePlayerSettings.ts`, `src/components/player/PlayerSettingsModal.tsx`, `src/locales/en-us.json`
+- Tests: `test/server/clientPlugins/voiceBoost.test.js` (routing with a fake audio context); Cypress `client/cypress/tests/utils/voiceBoost.cy.js` and React `cypress/tests/lib/voiceBoost.cy.ts` (routing, plus the measurements above as assertions).
+- Verified in Chromium on both clients: Off before first use leaves the audio unrouted; Strong and Light play through the chain; switching back to Off keeps playing; the setting is saved and applied on the next play.
+
 ## 2. Tooling and infrastructure
 
 ### ESLint + CI lint gate (PR #6 — `78d9a22`)
