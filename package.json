@@ -1,6 +1,6 @@
 {
   "name": "audiobookshelf",
-  "version": "2.38.0",
+  "version": "2.39.0",
   "buildNumber": 1,
   "description": "Self-hosted audiobook and podcast server",
   "main": "dist-server/index.js",
@@ -40,6 +40,9 @@
   },
   "author": "advplyr",
   "license": "GPL-3.0",
+  "engines": {
+    "node": ">=24"
+  },
   "dependencies": {
     "axios": "^0.27.2",
     "cookie-parser": "^1.4.6",
