@@ -650,7 +650,7 @@ class LibraryController {
     // Re-order libraries
     await Database.libraryModel.resetDisplayOrder()
 
-    SocketAuthority.emitter('library_removed', libraryJson)
+    SocketAuthority.libraryEmitter('library_removed', libraryJson, libraryJson.id)
 
     // Remove library filter data
     if (Database.libraryFilterData[req.library.id]) {
