@@ -275,6 +275,17 @@ The M4B encoder now checks the m4b before it replaces the original audio files. 
 
 Verified with 10 tests, 6 of which run real ffmpeg on generated files and are skipped when ffmpeg is missing. They cover a good file, a short file, stale library lengths, missing chapters, damaged audio and a truncated file. A full encode through the API was also run: a normal book encoded and passed. A book whose MP3s were replaced without a rescan failed the check, and its original files stayed in place.
 
+### M4B encoder uses the files' real lengths (this PR; React PR for the new string)
+
+The output check above stopped short m4bs from replacing the originals, but the encode still failed, and a rescan didn't help when the cause was VBR MP3s without a Xing header: ffprobe estimates their length from the first frames' bitrate (in testing, a 2:00 file read as 0:48), and the scan stores that. The concat demuxer places each file at the end of the previous file's stored length, so it overlaps them. Leaving the `duration` lines out of the concat file doesn't help, because the demuxer then falls back to the same header estimate. The official image has this bug with no check at all.
+
+- Before merging, `AbMergeManager` decodes every input file (`measureAudioFiles` in `server/utils/m4bVerification.js`) and writes the measured lengths into the concat file. It logs when they differ from the library's lengths.
+- Chapters that follow the files (one per file, or each file's embedded chapters offset by the files before it) are moved onto the measured lengths (`remapChaptersToTracks`). Chapters that don't start on every file boundary, such as chapters looked up online, are left unchanged.
+- The output check compares against the measured total (`inputsMeasured`), so the inputs are no longer decoded twice when the lengths differ.
+- Progress: measure 10%, encode 75%, metadata 3%, check 12%. Cancel stops the measuring step too. A file that can't be decoded fails the task with the new string `MessageTaskM4bCouldNotReadAudioFile`.
+
+Verified with new tests that run real ffmpeg on Xing-less VBR MP3s (header lengths stored → short m4b, measured lengths → full 6:00), chapter-remap tests, and an `AbMergeManager` run on those files: 6:00 m4b, chapters at 0/2:00/4:00, originals backed up. Full server suite: 794 passing, 1 pending.
+
 ### M4B encode audit script (PR #40 — `6707802`)
 
 `scripts/check-m4b-backups.js` checks encodes made before the encoder's output check. For every book whose originals the encoder backed up to `cache/items/<item id>/`, it compares the length of the library's m4b with the length of the originals and flags differences over 1% or 10 seconds.

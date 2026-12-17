@@ -150,6 +150,81 @@ function probeChapterCount(filepath) {
   })
 }
 
+/**
+ * Decodes each audio file to find how long it really plays. The lengths a
+ * scan stores come from file headers, and for a VBR MP3 without a Xing/Info
+ * header ffprobe estimates them from the first frames' bitrate, which can be
+ * off by minutes even right after a rescan.
+ *
+ * @param {string[]} paths
+ * @param {Object} [options]
+ * @param {(fraction:number) => void} [options.onProgress] 0 to 1, by file count weighted by the stored lengths
+ * @param {number[]} [options.expectedDurations] stored lengths, only used to weight progress
+ * @param {(handle:{kill:() => void}|null) => void} [options.onProcess] the running ffmpeg, so a cancel can stop it
+ * @returns {Promise<{durations:number[]}|{failedPath:string}>}
+ */
+async function measureAudioFiles(paths, { onProgress, expectedDurations, onProcess } = {}) {
+  const weights = paths.map((_, i) => Math.max(1, expectedDurations?.[i] || 0))
+  const totalWeight = weights.reduce((a, b) => a + b, 0)
+  let doneWeight = 0
+  const durations = []
+  for (const [i, path] of paths.entries()) {
+    const decoded = await decodeAudio(path, {
+      onSpawn: onProcess,
+      onProgress: (seconds) => onProgress?.(Math.min(1, (doneWeight + Math.min(seconds, weights[i])) / totalWeight))
+    })
+    onProcess?.(null)
+    if (decoded.duration === null || !(decoded.duration > 0)) {
+      Logger.error(`[m4bVerification] Could not measure "${path}" (exit code ${decoded.exitCode})`, decoded.errors.join('\n'))
+      return { failedPath: path }
+    }
+    durations.push(decoded.duration)
+    doneWeight += weights[i]
+    onProgress?.(doneWeight / totalWeight)
+  }
+  return { durations }
+}
+
+/**
+ * Moves chapters onto the measured track lengths when they were built from
+ * the stored ones: one chapter per file, or each file's embedded chapters
+ * offset by the stored length of the files before it. Chapters that don't
+ * start at every track boundary (for example chapters looked up online) are
+ * real times in the book and are returned unchanged.
+ *
+ * @param {{id:number, start:number, end:number, title:string}[]} chapters
+ * @param {number[]} storedDurations
+ * @param {number[]} measuredDurations
+ * @returns {{chapters:Object[], remapped:boolean}}
+ */
+function remapChaptersToTracks(chapters, storedDurations, measuredDurations) {
+  if (!chapters?.length || storedDurations.length < 2 || storedDurations.length !== measuredDurations.length) return { chapters, remapped: false }
+  // Track boundaries, from 0 to the end of the last track
+  const stored = [0]
+  const measured = [0]
+  for (let i = 0; i < storedDurations.length; i++) {
+    stored.push(stored[i] + (storedDurations[i] || 0))
+    measured.push(measured[i] + measuredDurations[i])
+  }
+  const near = (a, b) => Math.abs(a - b) < 0.5
+  const startsOnBoundary = stored.slice(0, -1).every((boundary) => chapters.some((c) => near(c.start, boundary)))
+  if (!startsOnBoundary) return { chapters, remapped: false }
+
+  const mapTime = (t) => {
+    const j = stored.findIndex((boundary) => near(t, boundary))
+    if (j >= 0) return measured[j]
+    // Inside track k: same offset from its start, but not past its end
+    let k = 0
+    while (k + 2 < stored.length && t >= stored[k + 1]) k++
+    return Math.min(measured[k] + Math.max(0, t - stored[k]), measured[k + 1])
+  }
+  const remapped = chapters.map((c) => {
+    const start = mapTime(c.start)
+    return { ...c, start, end: Math.max(start, mapTime(c.end)) }
+  })
+  return { chapters: remapped, remapped: true }
+}
+
 const failure = (text, key, subs = []) => ({ ok: false, reason: { text: `Verification failed: ${text}. The original audio files were not changed.`, key, subs } })
 
 /**
@@ -158,11 +233,12 @@ const failure = (text, key, subs = []) => ({ ok: false, reason: { text: `Verific
  * @param {number} params.expectedDuration the library's length for the audio files, in seconds
  * @param {number} params.expectedChapterCount
  * @param {string[]} params.inputPaths the audio files the m4b was made from
+ * @param {boolean} [params.inputsMeasured] expectedDuration was measured by decoding the audio files, so it is not checked again
  * @param {(fraction:number) => void} [params.onProgress] 0 to 1
  * @param {(handle:{kill:() => void}|null) => void} [params.onProcess] the running ffmpeg, so a cancel can stop it
  * @returns {Promise<{ok:true, duration:number, chapterCount:number|null}|{ok:false, reason:{text:string, key:string, subs:string[]}}>}
  */
-async function verifyMergedFile({ filepath, expectedDuration, expectedChapterCount, inputPaths, onProgress, onProcess }) {
+async function verifyMergedFile({ filepath, expectedDuration, expectedChapterCount, inputPaths, inputsMeasured = false, onProgress, onProcess }) {
   const chapterCount = await probeChapterCount(filepath)
   if (chapterCount === null) {
     return failure('the m4b file could not be read', 'MessageTaskM4bVerifyUnreadable')
@@ -191,6 +267,10 @@ async function verifyMergedFile({ filepath, expectedDuration, expectedChapterCou
     return chaptersMatch() ? { ok: true, duration: actual, chapterCount } : chapterFailure()
   }
 
+  if (inputsMeasured) {
+    return failure(`the m4b plays for ${formatDuration(actual)}, but the audio files are ${formatDuration(expectedDuration)} long`, 'MessageTaskM4bVerifyDurationMismatch', [formatDuration(actual), formatDuration(expectedDuration)])
+  }
+
   // The library's track lengths come from the last scan and can be wrong or
   // stale, so measure the files themselves before calling the m4b wrong.
   Logger.warn(`[m4bVerification] m4b plays for ${formatDuration(actual)}, the library says the audio files are ${formatDuration(expectedDuration)}; measuring the audio files`)
@@ -215,4 +295,4 @@ async function verifyMergedFile({ filepath, expectedDuration, expectedChapterCou
   return failure(`the m4b plays for ${formatDuration(actual)}, but the audio files are ${formatDuration(expected)} long`, 'MessageTaskM4bVerifyDurationMismatch', [formatDuration(actual), formatDuration(expected)])
 }
 
-module.exports = { verifyMergedFile, decodeAudio, durationsMatch, durationTolerance, timemarkToSeconds, DecodeOutputParser }
+module.exports = { verifyMergedFile, measureAudioFiles, remapChaptersToTracks, decodeAudio, durationsMatch, durationTolerance, timemarkToSeconds, DecodeOutputParser }

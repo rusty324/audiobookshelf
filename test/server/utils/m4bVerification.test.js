@@ -101,6 +101,12 @@ describe('m4bVerification', () => {
       expect(result.ok).to.equal(true)
     })
 
+    it('does not measure the inputs again when the caller already measured them', async () => {
+      const result = await verifyMergedFile({ filepath: Path.join(dir, 'good.m4b'), expectedDuration: 20, expectedChapterCount: 2, inputPaths: inputs(), inputsMeasured: true })
+      expect(result.ok).to.equal(false)
+      expect(result.reason.subs).to.deep.equal(['00:01:00', '00:00:20'])
+    })
+
     it('fails when chapters are missing', async () => {
       const result = await verifyMergedFile({ filepath: Path.join(dir, 'good.m4b'), expectedDuration: 60, expectedChapterCount: 3, inputPaths: inputs() })
       expect(result.ok).to.equal(false)
