@@ -76,6 +76,33 @@ function normalizeTitle(title) {
 }
 
 /**
+ * Whether two entries match on title, as the fallback after sequence.
+ *
+ * A title that is only the series name says which series a book is in, not
+ * which book it is: book 1 is often titled after its series, and a placeholder
+ * may be too. So when both entries carry a sequence and the sequences differ,
+ * a title equal to the series name is not a match. Any other title still is,
+ * which keeps the fallback for series whose numbering does not line up.
+ *
+ * @param {{ sequence?: string, title?: string }} a
+ * @param {{ sequence?: string, title?: string }} b
+ * @param {string} [seriesName]
+ * @returns {boolean}
+ */
+function titlesMatch(a, b, seriesName) {
+  const title = normalizeTitle(a?.title)
+  if (!title || normalizeTitle(b?.title) !== title) return false
+
+  const seriesTitle = normalizeTitle(seriesName)
+  if (seriesTitle && title === seriesTitle) {
+    const sequenceA = normalizeSequence(a?.sequence)
+    const sequenceB = normalizeSequence(b?.sequence)
+    if (sequenceA && sequenceB && sequenceA !== sequenceB) return false
+  }
+  return true
+}
+
+/**
  * Sort comparator for placeholders and books by series sequence.
  * Numeric sequences sort numerically and ahead of non-numeric ones;
  * entries with no sequence sort last.
@@ -114,18 +141,17 @@ function compareSequences(a, b) {
  *
  * @param {{ sequence?: string, title?: string }} placeholder
  * @param {{ sequence?: string, title?: string }[]} booksInSeries
+ * @param {string} [seriesName] - see titlesMatch
  * @returns {boolean}
  */
-function isFulfilled(placeholder, booksInSeries) {
+function isFulfilled(placeholder, booksInSeries, seriesName) {
   if (!placeholder || !Array.isArray(booksInSeries) || !booksInSeries.length) return false
 
   const placeholderSequence = normalizeSequence(placeholder.sequence)
-  const placeholderTitle = normalizeTitle(placeholder.title)
 
   return booksInSeries.some((book) => {
     if (placeholderSequence && normalizeSequence(book.sequence) === placeholderSequence) return true
-    if (placeholderTitle && normalizeTitle(book.title) === placeholderTitle) return true
-    return false
+    return titlesMatch(placeholder, book, seriesName)
   })
 }
 
@@ -135,11 +161,12 @@ function isFulfilled(placeholder, booksInSeries) {
  *
  * @param {object[]} placeholders
  * @param {{ sequence?: string, title?: string }[]} booksInSeries
+ * @param {string} [seriesName] - see titlesMatch
  * @returns {object[]}
  */
-function filterUnfulfilled(placeholders, booksInSeries) {
+function filterUnfulfilled(placeholders, booksInSeries, seriesName) {
   if (!Array.isArray(placeholders)) return []
-  return placeholders.filter((placeholder) => !isFulfilled(placeholder, booksInSeries)).sort((a, b) => compareSequences(a?.sequence, b?.sequence))
+  return placeholders.filter((placeholder) => !isFulfilled(placeholder, booksInSeries, seriesName)).sort((a, b) => compareSequences(a?.sequence, b?.sequence))
 }
 
 /**
@@ -180,10 +207,11 @@ function sanitizePlaceholderInput(body) {
  *
  * @param {{ title: string, sequence: string }} input - already sanitized
  * @param {{ sequence?: string, title?: string }[]} booksInSeries
+ * @param {string} [seriesName] - see titlesMatch
  * @returns {boolean}
  */
-function conflictsWithLibrary(input, booksInSeries) {
-  return isFulfilled(input, booksInSeries)
+function conflictsWithLibrary(input, booksInSeries, seriesName) {
+  return isFulfilled(input, booksInSeries, seriesName)
 }
 
 /**
@@ -192,17 +220,17 @@ function conflictsWithLibrary(input, booksInSeries) {
  *
  * @param {{ title: string, sequence: string }} input - already sanitized
  * @param {{ title?: string, sequence?: string }[]} existing
+ * @param {string} [seriesName] - see titlesMatch
  * @returns {boolean}
  */
-function isDuplicate(input, existing) {
+function isDuplicate(input, existing, seriesName) {
   if (!Array.isArray(existing) || !existing.length) return false
   const sequence = normalizeSequence(input.sequence)
-  const title = normalizeTitle(input.title)
   return existing.some((placeholder) => {
     // A shared sequence is only a duplicate when there is a sequence to share;
     // two untitled gaps with no sequence are not the same entry.
     if (sequence && normalizeSequence(placeholder.sequence) === sequence) return true
-    return title && normalizeTitle(placeholder.title) === title
+    return titlesMatch(input, placeholder, seriesName)
   })
 }
 
@@ -217,6 +245,7 @@ module.exports = {
   normalizeSequence,
   normalizeTitle,
   compareSequences,
+  titlesMatch,
   isFulfilled,
   filterUnfulfilled,
   sanitizePlaceholderInput,

@@ -120,13 +120,14 @@ function mapSeriesBooksToProposals(rows) {
  * @param {object[]} proposals
  * @param {{ sequence?: string, title?: string }[]} booksInSeries
  * @param {{ sequence?: string, title?: string }[]} existingPlaceholders
+ * @param {string} [seriesName] - see seriesPlaceholders.titlesMatch
  * @returns {object[]}
  */
-function filterNewProposals(proposals, booksInSeries, existingPlaceholders) {
+function filterNewProposals(proposals, booksInSeries, existingPlaceholders, seriesName) {
   if (!Array.isArray(proposals)) return []
   return proposals.filter((proposal) => {
-    if (isFulfilled(proposal, booksInSeries || [])) return false
-    if (isDuplicate(proposal, existingPlaceholders || [])) return false
+    if (isFulfilled(proposal, booksInSeries || [], seriesName)) return false
+    if (isDuplicate(proposal, existingPlaceholders || [], seriesName)) return false
     return true
   })
 }

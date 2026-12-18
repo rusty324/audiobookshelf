@@ -197,6 +197,8 @@ Shown under the series listing as dimmed, dashed rows labelled "Not in library",
 
 **Resolution happens at read time, not on write.** The series page filters out placeholders whose sequence or title matches a book in the library, so an entry disappears on its own once the real book is scanned in — no stored state to go stale, nothing to clean up. The row is kept so the total can report how many gaps have been filled.
 
+A title that is only the series name is not treated as identifying a book when both entries carry different sequences: book 1 is often titled after its series, and a manual placeholder for book 2 may be too, which made the server refuse it as "already in the library". Any other title still matches as a fallback for series with unreliable numbering.
+
 Sequence handling is deliberate: sequences are free text in Audiobookshelf, so comparison normalizes numerically (`01` and `1` are the same slot, `1.5` sorts between 1 and 2) and sorting is done in JS, because SQL would order 10 before 2.
 
 - `server/models/SeriesPlaceholder.js`, `server/utils/seriesPlaceholders.js` — model and pure matching rules, unit tested against plain objects.
