@@ -46,6 +46,12 @@ describe('seriesReadingOrders', () => {
       expect(sanitizeOrderEntries([{ type: 'book', id: 'x'.repeat(65) }]).error).to.be.a('string')
     })
 
+    it('does not echo a rejected type back, since the message is sent to the client', () => {
+      const { error } = sanitizeOrderEntries([{ type: '<img src=x onerror=alert(1)>', id: 'li1' }])
+      expect(error).to.be.a('string')
+      expect(error).to.not.include('<')
+    })
+
     it('caps the list length', () => {
       const tooMany = Array.from({ length: MaxEntries + 1 }, (_, i) => ({ type: 'book', id: `li${i}` }))
       expect(sanitizeOrderEntries(tooMany).error).to.be.a('string')

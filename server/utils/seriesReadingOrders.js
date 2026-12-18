@@ -67,7 +67,8 @@ function sanitizeOrderEntries(input) {
     if (!raw || typeof raw !== 'object') return { error: 'Each entry must be an object' }
     const type = raw.type
     const id = typeof raw.id === 'string' ? raw.id.trim() : ''
-    if (!EntryTypes.includes(type)) return { error: `Unknown entry type "${type}"` }
+    // Not echoed back: the type is user input
+    if (!EntryTypes.includes(type)) return { error: `Each entry type must be one of ${EntryTypes.join(', ')}` }
     if (!id || id.length > MaxIdLength) return { error: 'Each entry needs an id' }
 
     const entry = { type, id }
