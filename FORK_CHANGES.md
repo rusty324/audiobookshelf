@@ -432,6 +432,20 @@ A full-scale square wave peaks at 0.78 (Light) and 0.80 (Strong), so the chain d
 - Tests: `test/server/clientPlugins/voiceBoost.test.js` (routing with a fake audio context); Cypress `client/cypress/tests/utils/voiceBoost.cy.js` and React `cypress/tests/lib/voiceBoost.cy.ts` (routing, plus the measurements above as assertions).
 - Verified in Chromium on both clients: Off before first use leaves the audio unrouted; Strong and Light play through the chain; switching back to Off keeps playing; the setting is saved and applied on the next play.
 
+### Series reading orders (React client)
+
+The series page shows the series name at the top and a toggle between four orders: **Series** (by sequence, the default), **Published**, **Chronological** and **Custom**. The book grid and the reading order list both follow the toggle. The choice is remembered per series, per browser (`localStorage`).
+
+- **Published** comes from each book's published year, then published date, then series order. Books with no year go last. A story takes its anthology's year and date.
+- **Chronological** and **Custom** are arranged by hand in an "Edit order" dialog (drag to reorder, or start from series or publication order) and saved on the server, **one per series, shared by every user** like the rest of a series' metadata. Editing needs the update permission. Until one is saved, it shows series order with a note saying so.
+- **Storage is a new `seriesReadingOrders` table**, one row per series and order type, holding the ordered list as `[{ type: 'book'|'story'|'placeholder', id }]` (a book's id is its library item id). Not a metadata file: a series has no folder of its own, and its books can live in different folders. A new table rather than a column for the same reason as placeholders. The rows cascade with the series.
+- **Matching happens when the order is read.** A reference to something removed is skipped, and anything the saved order does not list (a book added later) follows it in series order, so nothing is hidden and the saved list never needs fixing.
+- **The grid is sorted by the server**, so it stays virtualized and keeps selection, play buttons and live updates. `getFilteredLibraryItems` accepts the fork-only sort keys `seriesOrder.publication`, `seriesOrder.chronological` and `seriesOrder.custom` when filtering by series (a `CASE` on library item id for the saved orders), with series sequence as the tie-break. Anywhere else the key is ignored. The grid can only show books, so stories and placeholders in a saved order appear only in the reading order list and the editor.
+- Server: `server/models/SeriesReadingOrder.js`, `server/utils/seriesReadingOrders.js` (new); `SeriesController` (`GET /api/series/:id/reading-order?order=…` now also returns `order` and `storedOrders`; new `PUT` and `DELETE /api/series/:id/reading-order/:orderType`); `libraryItemsBookFilters.js` (the sort keys, a helper at the top of the file so upstream's lines stay untouched); `Database.js`; `ApiRouter.js`.
+- React: `SeriesReadingOrderHeader.tsx`, `SeriesReadingOrderEditModal.tsx` (new); `SeriesClient.tsx`; `SeriesReadingOrder.tsx` (now takes its entries from the page instead of fetching them); `BookshelfClient.tsx` gained a `header` slot, with shelf visibility offset by the header's height.
+- Tests: `test/server/utils/seriesReadingOrders.test.js`, `test/server/controllers/SeriesReadingOrder.test.js` (grid sort and endpoints against an in-memory database). Checked in Chromium (phone and desktop sizes) against a scratch server: each toggle reorders the grid, a saved chronological order survives a reload, and clearing it returns to series order.
+- **Not in the Vue client yet.** The Vue series page keeps series order.
+
 ## 2. Tooling and infrastructure
 
 ### ESLint + CI lint gate (PR #6 — `78d9a22`)
