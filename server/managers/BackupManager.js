@@ -25,6 +25,8 @@ class BackupManager {
     this.scheduleTask = null
 
     this.backups = []
+    /** Fork: count of backups being written, read by the update gate (server/utils/busyStatus.js) */
+    this.backupsRunning = 0
   }
 
   get backupPath() {
@@ -331,6 +333,15 @@ class BackupManager {
   }
 
   async runBackup() {
+    this.backupsRunning++
+    try {
+      return await this.runBackupUnguarded()
+    } finally {
+      this.backupsRunning--
+    }
+  }
+
+  async runBackupUnguarded() {
     // Check if Metadata Path is inside Config Path (otherwise there will be an infinite loop as the archiver tries to zip itself)
     Logger.info(`[BackupManager] Running Backup`)
     const newBackup = new Backup()
