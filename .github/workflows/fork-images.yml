@@ -1,0 +1,176 @@
+# Fork-only: builds the fork's Docker images and pushes them to GHCR, where Watchtower on
+# hpnas picks them up. See docs/fork-auto-update.md.
+#
+#   ghcr.io/rusty324/audiobookshelf-fork        server fork + Vue client   (hpnas :13380)
+#   ghcr.io/rusty324/audiobookshelf-fork-react  server fork + React fork   (hpnas :13381)
+#
+# Triggers:
+#   - push to master here: rebuilds both images
+#   - push to master in rusty324/audiobookshelf-client-react: that repo calls this workflow
+#     (workflow_call) with images=react, so only the React image is rebuilt
+#   - manual run from the Actions tab
+#
+# Upstream's docker-build*.yml only run in advplyr/audiobookshelf, so they don't collide with this.
+
+name: Fork images (GHCR)
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - client/**
+      - server/**
+      - index.js
+      - package.json
+      - package-lock.json
+      - tsconfig.server.json
+      - Dockerfile
+      - .github/workflows/fork-images.yml
+  workflow_dispatch:
+    inputs:
+      images:
+        description: 'Which images to build'
+        type: choice
+        options: [both, vue, react]
+        default: both
+  workflow_call:
+    inputs:
+      images:
+        type: string
+        default: react
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  SERVER_REPO: rusty324/audiobookshelf
+  CLIENT_REPO: rusty324/audiobookshelf-client-react
+  # Set the repository variable FORK_IMAGE_PLATFORMS to e.g. linux/amd64,linux/arm64 if hpnas is ARM
+  PLATFORMS: ${{ vars.FORK_IMAGE_PLATFORMS || 'linux/amd64' }}
+
+jobs:
+  vue:
+    # Never from the client repo's call: a React client change doesn't touch this image
+    if: ${{ github.repository == 'rusty324/audiobookshelf' && (github.event_name == 'push' || inputs.images == 'both' || inputs.images == 'vue') }}
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: fork-image-vue
+      cancel-in-progress: true
+    steps:
+      - name: Check out server
+        uses: actions/checkout@v5
+
+      - name: Server sha
+        id: sha
+        run: echo "server=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Docker meta
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/rusty324/audiobookshelf-fork
+          flavor: latest=false
+          tags: |
+            type=raw,value=latest
+            type=raw,value=sha-${{ steps.sha.outputs.server }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ env.SERVER_REPO }}
+            audiobookshelf.server.sha=${{ steps.sha.outputs.server }}
+
+      - name: Set up QEMU
+        if: ${{ contains(env.PLATFORMS, ',') }}
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ env.PLATFORMS }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          push: true
+          cache-from: type=gha,scope=fork-vue
+          cache-to: type=gha,scope=fork-vue,mode=max
+
+  react:
+    if: ${{ (github.repository == 'rusty324/audiobookshelf' || github.repository == 'rusty324/audiobookshelf-client-react') && (github.event_name == 'push' || inputs.images == 'both' || inputs.images == 'react') }}
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: fork-image-react
+      cancel-in-progress: true
+    steps:
+      # In a workflow_call from the client repo, github.* describes the client repo, so pick
+      # each repo's ref explicitly: the pushed commit for the repo that triggered, master for the other.
+      - name: Check out server
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ env.SERVER_REPO }}
+          ref: ${{ github.repository == env.SERVER_REPO && github.sha || 'master' }}
+          path: server
+
+      - name: Check out React client
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ env.CLIENT_REPO }}
+          ref: ${{ github.repository == env.CLIENT_REPO && github.sha || 'master' }}
+          path: client-react
+
+      - name: Shas
+        id: sha
+        run: |
+          echo "server=$(git -C server rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+          echo "client=$(git -C client-react rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Docker meta
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/rusty324/audiobookshelf-fork-react
+          flavor: latest=false
+          tags: |
+            type=raw,value=latest
+            type=raw,value=sha-${{ steps.sha.outputs.server }}-${{ steps.sha.outputs.client }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ env.SERVER_REPO }}
+            audiobookshelf.server.sha=${{ steps.sha.outputs.server }}
+            audiobookshelf.client.sha=${{ steps.sha.outputs.client }}
+
+      - name: Set up QEMU
+        if: ${{ contains(env.PLATFORMS, ',') }}
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          file: client-react/Dockerfile
+          context: server
+          build-contexts: |
+            abs-client=client-react
+            abs-server=server
+          platforms: ${{ env.PLATFORMS }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          push: true
+          cache-from: type=gha,scope=fork-react
+          cache-to: type=gha,scope=fork-react,mode=max

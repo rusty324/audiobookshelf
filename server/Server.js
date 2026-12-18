@@ -41,6 +41,7 @@ const CronManager = require('./managers/CronManager')
 const ApiCacheManager = require('./managers/ApiCacheManager')
 const BinaryManager = require('./managers/BinaryManager')
 const ShareManager = require('./managers/ShareManager')
+const { busyStatusHandler } = require('./utils/busyStatus')
 const LibraryScanner = require('./scanner/LibraryScanner')
 
 //Import the main Passport and Express-Session library
@@ -397,6 +398,8 @@ class Server {
       res.json({ success: true })
     })
     router.get('/healthcheck', (req, res) => res.sendStatus(200))
+    // Fork: lets the Watchtower pre-update hook hold an update while work is running (loopback only)
+    router.get('/healthcheck/busy', busyStatusHandler(this))
 
     const ReactClientPath = process.env.REACT_CLIENT_PATH
     if (!ReactClientPath) {
