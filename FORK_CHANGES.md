@@ -434,6 +434,10 @@ A full-scale square wave peaks at 0.78 (Light) and 0.80 (Strong), so the chain d
 
 ## 2. Tooling and infrastructure
 
+### Throwaway test instance (`test-server/`)
+
+A fourth instance on port **13382** for testing updates and branches against a generated library, never real data. `test-server/reset.sh` builds the fork server + React client from any git ref (`SERVER_SRC` / `CLIENT_SRC`), generates about 25 tiny books with ffmpeg (VBR MP3 without a Xing header, multi-file and multi-disc books, a series with a decimal sequence and an omnibus, a multi-series anthology, EPUBs, a truncated file, a nested book, a podcast), creates the root user and libraries over the API and scans. Variants for the Vue client and the official image (for upgrade tests) share the port and data. An optional Tailscale sidecar gives it its own tailnet node. Details in `test-server/README.md`.
+
 ### ESLint + CI lint gate (PR #6 — `78d9a22`)
 
 Upstream has Prettier (formatting) but no ESLint (correctness). This fork adds both server and client linting.

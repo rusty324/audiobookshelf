@@ -1,0 +1,41 @@
+### OPTIONAL: PUT THE TEST INSTANCE ON YOUR TAILNET AS ITS OWN NODE ###
+# Adds a Tailscale sidecar so the test instance appears as a separate machine
+# "abs-test" (tag:abs-test). Your ACL then decides who may reach it, without
+# giving anyone access to hpnas itself. The LAN port keeps working.
+#
+# Turn it on by adding this line to .env (compose reads it automatically):
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.tailscale.yml
+# and setting TS_AUTHKEY there. See README.md, "Reaching it over Tailscale".
+services:
+  ts-abs-test:
+    image: tailscale/tailscale:stable
+    hostname: abs-test
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:?set TS_AUTHKEY in .env, or drop the tailscale file from COMPOSE_FILE}
+      TS_HOSTNAME: abs-test
+      TS_STATE_DIR: /var/lib/tailscale
+      # Userspace networking: no /dev/net/tun or NET_ADMIN needed on the NAS.
+      # Incoming tailnet connections are forwarded to the app's port 80.
+      TS_USERSPACE: 'true'
+      TS_EXTRA_ARGS: --advertise-tags=tag:abs-test
+    volumes:
+      - ./data/tailscale:/var/lib/tailscale
+    # The LAN port moves here, because the app shares this container's network
+    ports:
+      - ${ABS_TEST_PORT:-13382}:80
+    restart: unless-stopped
+
+  abs-test:
+    network_mode: service:ts-abs-test
+    ports: !reset []
+    depends_on: [ts-abs-test]
+
+  abs-test-vue:
+    network_mode: service:ts-abs-test
+    ports: !reset []
+    depends_on: [ts-abs-test]
+
+  abs-test-official:
+    network_mode: service:ts-abs-test
+    ports: !reset []
+    depends_on: [ts-abs-test]

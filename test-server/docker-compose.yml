@@ -1,0 +1,63 @@
+### THROWAWAY TEST INSTANCE ###
+# A fourth Audiobookshelf instance for testing updates and branches against a
+# small generated library. It never sees real media or real data:
+#
+#   Official (your existing setup)   http://<host>:13378
+#   Fork, Vue client                 http://<host>:13380
+#   Fork, React client               http://<host>:13381
+#   Test instance (this file)        http://<host>:13382
+#
+# Everything lives in this folder: ./library (generated books), ./data (config
+# and metadata). There is deliberately NO setting for a media path: do not add
+# one, and never mount a real library or a real config folder here.
+#
+# First start, and any time you want a clean slate:   ./reset.sh
+# Test a branch on top of the existing data (migrations, upgrades):
+#   SERVER_SRC=...#branch CLIENT_SRC=...#branch docker compose up -d --build
+#
+# Three variants share port and data; run one at a time:
+#   abs-test           fork server + React client (default)
+#   abs-test-vue       fork server + Vue client          (profile: vue)
+#   abs-test-official  official image, for upgrade tests (profile: official)
+# A newer server migrates the database forward; an older one cannot open it.
+# Going back down (fork -> official) needs ./reset.sh.
+name: abs-test
+
+x-common: &common
+  ports:
+    - ${ABS_TEST_PORT:-13382}:80
+  environment:
+    ABS_TEST_USER: ${ABS_TEST_USER:-root}
+    ABS_TEST_PASSWORD: ${ABS_TEST_PASSWORD:-abs-test}
+  volumes:
+    - ./library:/testlibrary
+    - ./data/config:/config
+    - ./data/metadata:/metadata
+    - ./tools:/tools:ro
+  restart: unless-stopped
+
+services:
+  abs-test:
+    <<: *common
+    # Fork server + fork React client, built from the React repo's Dockerfile.
+    # SERVER_SRC / CLIENT_SRC take a git URL with #branch, #tag or #commit,
+    # or a local path (relative to this folder, e.g. .. for this checkout).
+    build:
+      context: ${CLIENT_SRC:-https://github.com/rusty324/audiobookshelf-client-react.git#master}
+      dockerfile: Dockerfile
+      additional_contexts:
+        abs-client: ${CLIENT_SRC:-https://github.com/rusty324/audiobookshelf-client-react.git#master}
+        abs-server: ${SERVER_SRC:-https://github.com/rusty324/audiobookshelf.git#master}
+    image: abs-test-react:local
+
+  abs-test-vue:
+    <<: *common
+    profiles: [vue]
+    build:
+      context: ${SERVER_SRC:-https://github.com/rusty324/audiobookshelf.git#master}
+    image: abs-test-vue:local
+
+  abs-test-official:
+    <<: *common
+    profiles: [official]
+    image: ghcr.io/advplyr/audiobookshelf:${OFFICIAL_TAG:-2.38.0}
