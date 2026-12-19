@@ -432,6 +432,14 @@ A full-scale square wave peaks at 0.78 (Light) and 0.80 (Strong), so the chain d
 - Tests: `test/server/clientPlugins/voiceBoost.test.js` (routing with a fake audio context); Cypress `client/cypress/tests/utils/voiceBoost.cy.js` and React `cypress/tests/lib/voiceBoost.cy.ts` (routing, plus the measurements above as assertions).
 - Verified in Chromium on both clients: Off before first use leaves the audio unrouted; Strong and Light play through the chain; switching back to Off keeps playing; the setting is saved and applied on the next play.
 
+### Touch-sized dropdown menus on phones (React PR #35; React only)
+
+Three-dot (context) menu rows were 28px tall with 12px text, which is hard to tap on a phone. On `max-sm` widths (phones, including phone landscape) menu and submenu rows are now at least 44px tall with `text-sm` and wider padding, and fixed-width menus are 30% wider so the larger text doesn't wrap (the book page menu goes from 148px to 192px). Desktop is unchanged.
+
+- Submenus used to be placed at `index * 28px`. They are now placed from the parent row's measured `offsetTop`, so they line up with any row height, including wrapped rows.
+- React: `src/components/ui/ContextMenu.tsx` (shared by every three-dot menu). Not ported to Vue, by choice.
+- Verified with Playwright at iPhone 15 (393px) and iPhone 13 mini (375px): 44px rows, and the book page Tools submenu stays on screen directly under Tools. At 1280px rows are still 28px and the layout is the same.
+
 ## 2. Tooling and infrastructure
 
 ### ESLint + CI lint gate (PR #6 — `78d9a22`)
