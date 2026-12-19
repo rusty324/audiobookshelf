@@ -121,6 +121,25 @@ Up/down arrow buttons on each chip in the book-edit **Series** field, since `ser
 - `client/components/widgets/SeriesInputWidget.vue` — passes `orderable`, so **only** the series field is affected (authors/tags/genres/narrators share the component and are unchanged).
 - `client/strings/en-us.json` — `ButtonMoveUp` / `ButtonMoveDown`.
 
+> ⚠️ **Until the series-order fix below, these buttons did not save.** The server ignored the order of the series it was sent, so a reorder looked right in the dialog and was gone after saving. The same applied to React's up/down buttons (React `b65e19ac`).
+
+### Series order saved, drag to reorder series chips (PR #SERVER_PR; React PR #REACT_PR)
+
+**Server.** A book's series are loaded ordered by `bookSeries.createdAt` (there is no position column), and `Book.updateSeriesFromRequest` only added, removed and re-sequenced series, so the order in an edit was never stored. The new `Book.applySeriesOrder()` runs at the end of it: when the stored order differs from the request's, it rewrites each link's `createdAt` to the earliest existing timestamp plus 0, 1, 2… ms, in the requested order, and the update counts as a change (so `item_updated` is emitted and `metadata.json` is rewritten). Equal timestamps count as out of order, because the database may then return either order. A newly added series is placed where the request put it rather than always last. `this.series` is reordered in memory too, so the PATCH response already shows the new order. No migration.
+
+- `server/models/Book.js` — `applySeriesOrder()`, called from `updateSeriesFromRequest()`.
+- `test/server/models/Book.test.js` — reorder persists, unchanged order is no update, new series lands in place, tied timestamps are rewritten.
+
+Order matters beyond the edit dialog: the book page shows series in this order, and the JSON export (`libraryExport.buildExportSeries`) uses the **last** one.
+
+**React client only** (the owner asked for React only; Vue keeps its up/down buttons, which now save). The Series chips in the book edit dialog can be dragged to a new position, using `@dnd-kit` (already a dependency):
+
+- Mouse: drag starts after 5 px of movement, so a click still focuses the chip.
+- Touch: press and hold a chip for 250 ms, then drag. A quick swipe still scrolls the dialog. The chip's text cannot be selected and iOS shows no callout, so the long press picks it up.
+- The other chips stay in place while dragging and the chip it would land on gets a dashed outline. dnd-kit's sliding layout assumes items of equal size and overlapped chips of different widths. The target is the chip under the finger or pointer, falling back to the nearest center.
+- Up/down buttons are unchanged, and drag is off while a chip is being edited.
+- `src/components/ui/MultiSelect.tsx` (DndContext only when `orderable`, so authors, genres, tags and narrators are unchanged), `src/components/ui/Pill.tsx`.
+
 ### Listening log (PRs #13, #15 — `98c52b4`, `226cee0`)
 
 Audible-style per-item history shown under the progress bar on the book page, with dated entries for play, pause, jumps and chapter skips.
