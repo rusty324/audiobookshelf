@@ -123,7 +123,7 @@ Up/down arrow buttons on each chip in the book-edit **Series** field, since `ser
 
 > ⚠️ **Until the series-order fix below, these buttons did not save.** The server ignored the order of the series it was sent, so a reorder looked right in the dialog and was gone after saving. The same applied to React's up/down buttons (React `b65e19ac`).
 
-### Series order saved, drag to reorder series chips (PR #SERVER_PR; React PR #REACT_PR)
+### Series order saved, drag to reorder series chips (PR #66; React PR #36)
 
 **Server.** A book's series are loaded ordered by `bookSeries.createdAt` (there is no position column), and `Book.updateSeriesFromRequest` only added, removed and re-sequenced series, so the order in an edit was never stored. The new `Book.applySeriesOrder()` runs at the end of it: when the stored order differs from the request's, it rewrites each link's `createdAt` to the earliest existing timestamp plus 0, 1, 2… ms, in the requested order, and the update counts as a change (so `item_updated` is emitted and `metadata.json` is rewritten). Equal timestamps count as out of order, because the database may then return either order. A newly added series is placed where the request put it rather than always last. `this.series` is reordered in memory too, so the PATCH response already shows the new order. No migration.
 
