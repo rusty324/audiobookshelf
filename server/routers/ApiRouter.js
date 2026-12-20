@@ -295,6 +295,8 @@ class ApiRouter {
     // adding one later would, and this ordering makes that harmless.
     this.router.post('/series/:id/placeholders/bulk', SeriesController.placeholderMiddleware.bind(this), forkRoute(SeriesController.createPlaceholdersBulk.bind(this)))
     this.router.get('/series/:id/reading-order', SeriesController.placeholderMiddleware.bind(this), forkRoute(SeriesController.getReadingOrder.bind(this)))
+    this.router.put('/series/:id/reading-order/:orderType', SeriesController.placeholderMiddleware.bind(this), forkRoute(SeriesController.saveReadingOrder.bind(this)))
+    this.router.delete('/series/:id/reading-order/:orderType', SeriesController.placeholderMiddleware.bind(this), forkRoute(SeriesController.deleteReadingOrder.bind(this)))
     this.router.get('/series/:id/placeholder-suggestions', SeriesController.placeholderMiddleware.bind(this), forkRoute(SeriesController.getPlaceholderSuggestions.bind(this)))
     this.router.post('/series/:id/placeholders/:placeholderId/promote', SeriesController.placeholderMiddleware.bind(this), forkRoute(SeriesController.promotePlaceholder.bind(this)))
     this.router.delete('/series/:id/promoted/:libraryItemId', SeriesController.placeholderMiddleware.bind(this), forkRoute(SeriesController.demotePlaceholder.bind(this)))
