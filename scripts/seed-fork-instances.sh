@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Seeds both fork instances (docker-compose.yml: fork-vue, fork-react) with a
+# Seeds the fork instance (docker-compose.yml: fork-react) with a
 # COPY of your official Audiobookshelf instance's data: users, libraries,
 # listening progress, bookmarks, collections, playlists, settings, plus the
 # covers and per-item metadata from its metadata folder.
@@ -65,7 +65,7 @@ if [ "$FORCE" -eq 0 ] && command -v docker >/dev/null 2>&1; then
   fi
 fi
 
-for instance in vue react; do
+for instance in react; do
   for kind in config metadata; do
     dest="$DEST_ROOT/$instance/$kind"
     if [ -d "$dest" ] && [ -n "$(ls -A "$dest" 2>/dev/null)" ]; then
@@ -74,7 +74,7 @@ for instance in vue react; do
   done
 done
 
-for instance in vue react; do
+for instance in react; do
   echo "Seeding fork-$instance ..."
   for kind in config metadata; do
     rm -rf "${DEST_ROOT:?}/$instance/$kind"
@@ -92,11 +92,11 @@ for instance in vue react; do
 done
 
 echo
-echo "Done. Both fork instances start with a copy of the official data."
+echo "Done. The fork instance starts with a copy of the official data."
 
 # The library folder paths stored in the database are paths INSIDE the
 # container. The fork containers must mount the media at the same paths.
-DB="$DEST_ROOT/vue/config/absdatabase.sqlite"
+DB="$DEST_ROOT/react/config/absdatabase.sqlite"
 QUERY="SELECT DISTINCT path FROM libraryFolders ORDER BY path;"
 PATHS=""
 if command -v sqlite3 >/dev/null 2>&1; then
