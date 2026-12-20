@@ -8,6 +8,7 @@ const RssFeedManager = require('../managers/RssFeedManager')
 const libraryItemsBookFilters = require('../utils/queries/libraryItemsBookFilters')
 const seriesPlaceholders = require('../utils/seriesPlaceholders')
 const anthologyStories = require('../utils/anthologyStories')
+const seriesReadingOrders = require('../utils/seriesReadingOrders')
 const hardcoverSeries = require('../utils/hardcoverSeries')
 const { getTitleIgnorePrefix } = require('../utils/index')
 const Hardcover = require('../providers/Hardcover')
@@ -64,7 +65,7 @@ async function getAccessibleStoriesForSeries(req) {
     where: { seriesId: req.series.id },
     include: {
       model: Database.bookModel,
-      attributes: ['id', 'title', 'explicit', 'tags'],
+      attributes: ['id', 'title', 'explicit', 'tags', 'publishedYear', 'publishedDate'],
       include: { model: Database.libraryItemModel, attributes: ['id', 'libraryId'] }
     }
   })
@@ -82,7 +83,10 @@ async function getAccessibleStoriesForSeries(req) {
       startTime: story.startTime,
       endTime: story.endTime,
       libraryItemId: story.book.libraryItem.id,
-      bookTitle: story.book.title
+      bookTitle: story.book.title,
+      // The anthology's, used for publication order
+      publishedYear: story.book.publishedYear || null,
+      publishedDate: story.book.publishedDate || null
     }))
 }
 
@@ -182,7 +186,8 @@ class SeriesController {
     const booksInSeries = await getCoveredEntriesForSeries(req)
     const unfulfilled = seriesPlaceholders.filterUnfulfilled(
       placeholders.map((p) => p.toJSONForClient()),
-      booksInSeries
+      booksInSeries,
+      req.series.name
     )
     res.json({
       placeholders: unfulfilled,
@@ -205,12 +210,12 @@ class SeriesController {
     }
 
     const booksInSeries = await getCoveredEntriesForSeries(req)
-    if (seriesPlaceholders.conflictsWithLibrary(input, booksInSeries)) {
+    if (seriesPlaceholders.conflictsWithLibrary(input, booksInSeries, req.series.name)) {
       return res.status(409).send('A book matching this placeholder is already in the library')
     }
 
     const existing = await Database.seriesPlaceholderModel.getForSeries(req.series.id)
-    if (seriesPlaceholders.isDuplicate(input, existing)) {
+    if (seriesPlaceholders.isDuplicate(input, existing, req.series.name)) {
       return res.status(409).send('A placeholder for this book already exists')
     }
 
@@ -293,7 +298,7 @@ class SeriesController {
 
     const booksInSeries = await getCoveredEntriesForSeries(req)
     const existing = await Database.seriesPlaceholderModel.getForSeries(req.series.id)
-    const suggestions = hardcoverSeries.filterNewProposals(result.proposals, booksInSeries, existing)
+    const suggestions = hardcoverSeries.filterNewProposals(result.proposals, booksInSeries, existing, req.series.name)
 
     res.json({
       suggestions,
@@ -338,7 +343,7 @@ class SeriesController {
       }
       // Compare against what is already accepted in this same batch too,
       // otherwise a duplicated entry in one request would be written twice
-      if (seriesPlaceholders.conflictsWithLibrary(input, booksInSeries) || seriesPlaceholders.isDuplicate(input, existing)) {
+      if (seriesPlaceholders.conflictsWithLibrary(input, booksInSeries, req.series.name) || seriesPlaceholders.isDuplicate(input, existing, req.series.name)) {
         skipped++
         continue
       }
@@ -382,7 +387,7 @@ class SeriesController {
     if (!placeholder) return res.sendStatus(404)
 
     const booksInSeries = await getCoveredEntriesForSeries(req)
-    if (seriesPlaceholders.conflictsWithLibrary({ title: placeholder.title, sequence: placeholder.sequence }, booksInSeries)) {
+    if (seriesPlaceholders.conflictsWithLibrary({ title: placeholder.title, sequence: placeholder.sequence }, booksInSeries, req.series.name)) {
       return res.status(409).send('A book matching this placeholder is already in the library')
     }
 
@@ -519,21 +524,29 @@ class SeriesController {
   }
 
   /**
-   * GET /api/series/:id/reading-order
+   * GET /api/series/:id/reading-order?order=series|publication|chronological|custom
    *
    * The series in reading order: its books, anthology stories placed in it,
-   * and the missing-book placeholders not yet covered by either, merged and
-   * sorted by sequence. This is the one view where an anthology's stories
-   * appear at their own positions (2.5, 4.5) rather than at the book's.
+   * and the missing-book placeholders not yet covered by either. This is the
+   * one view where an anthology's stories appear at their own positions (2.5,
+   * 4.5) rather than at the book's.
+   *
+   * `order` picks the arrangement, series order by default. A chronological or
+   * custom order nobody has saved yet comes back in series order, with
+   * `storedOrders` saying which hand-made orders exist.
    *
    * @param {SeriesControllerRequest} req
    * @param {Response} res
    */
   async getReadingOrder(req, res) {
+    const order = seriesReadingOrders.ReadingOrderTypes.includes(req.query.order) ? req.query.order : 'series'
+
     const books = (req.libraryItemsInSeries || []).map((libraryItem) => ({
       libraryItemId: libraryItem.id,
       title: libraryItem.media?.title || libraryItem.title || '',
-      sequence: libraryItem.series?.sequence || ''
+      sequence: libraryItem.series?.sequence || '',
+      publishedYear: libraryItem.media?.publishedYear || null,
+      publishedDate: libraryItem.media?.publishedDate || null
     }))
     const stories = await getAccessibleStoriesForSeries(req)
 
@@ -541,13 +554,76 @@ class SeriesController {
     const placeholderRows = await Database.seriesPlaceholderModel.getForSeries(req.series.id)
     const placeholders = seriesPlaceholders.filterUnfulfilled(
       placeholderRows.map((p) => p.toJSONForClient()),
-      covered
+      covered,
+      req.series.name
     )
 
+    const storedRows = await Database.seriesReadingOrderModel.getForSeries(req.series.id)
+    const stored = Object.fromEntries(storedRows.map((row) => [row.orderType, row.entries]))
+
+    let entries = anthologyStories.buildReadingOrder({ books, stories, placeholders })
+    if (order === 'publication') {
+      entries = seriesReadingOrders.sortByPublication(entries)
+    } else if (seriesReadingOrders.isStoredOrderType(order) && stored[order]) {
+      entries = seriesReadingOrders.applyStoredOrder(entries, stored[order])
+    }
+
     res.json({
-      entries: anthologyStories.buildReadingOrder({ books, stories, placeholders }),
-      hasStories: stories.length > 0
+      entries,
+      hasStories: stories.length > 0,
+      order,
+      storedOrders: seriesReadingOrders.StoredReadingOrderTypes.filter((type) => !!stored[type])
     })
+  }
+
+  /**
+   * PUT /api/series/:id/reading-order/:orderType
+   *
+   * Save a chronological or custom order, replacing any saved before. Body:
+   * `{ entries: { type: 'book'|'story'|'placeholder', id: string }[] }`, with a
+   * book's id being its library item id. Only checks the shape: an entry that
+   * does not belong to the series is ignored when the order is read.
+   *
+   * @param {SeriesControllerRequest} req
+   * @param {Response} res
+   */
+  async saveReadingOrder(req, res) {
+    const orderType = req.params.orderType
+    if (!seriesReadingOrders.isStoredOrderType(orderType)) {
+      return res.status(400).send(`Only ${seriesReadingOrders.StoredReadingOrderTypes.join(' and ')} orders can be saved`)
+    }
+
+    const result = seriesReadingOrders.sanitizeOrderEntries(req.body?.entries)
+    if (result.error) return res.status(400).send(result.error)
+
+    const existing = await Database.seriesReadingOrderModel.getForSeriesAndType(req.series.id, orderType)
+    if (existing) {
+      existing.entries = result.entries
+      // JSON columns are not change-tracked by deep comparison
+      existing.changed('entries', true)
+      await existing.save()
+    } else {
+      await Database.seriesReadingOrderModel.create({ seriesId: req.series.id, orderType, entries: result.entries })
+    }
+
+    Logger.info(`[SeriesController] Saved ${orderType} order for series "${req.series.name}" (${result.entries.length} entries)`)
+    res.json({ orderType, entries: result.entries })
+  }
+
+  /**
+   * DELETE /api/series/:id/reading-order/:orderType
+   *
+   * Forget a chronological or custom order, so it falls back to series order.
+   *
+   * @param {SeriesControllerRequest} req
+   * @param {Response} res
+   */
+  async deleteReadingOrder(req, res) {
+    const orderType = req.params.orderType
+    if (!seriesReadingOrders.isStoredOrderType(orderType)) return res.sendStatus(400)
+
+    await Database.seriesReadingOrderModel.destroy({ where: { seriesId: req.series.id, orderType } })
+    res.sendStatus(200)
   }
 
   /**

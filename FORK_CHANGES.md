@@ -224,6 +224,8 @@ Shown under the series listing as dimmed, dashed rows labelled "Not in library",
 
 **Resolution happens at read time, not on write.** The series page filters out placeholders whose sequence or title matches a book in the library, so an entry disappears on its own once the real book is scanned in — no stored state to go stale, nothing to clean up. The row is kept so the total can report how many gaps have been filled.
 
+A title that is only the series name is not treated as identifying a book when both entries carry different sequences: book 1 is often titled after its series, and a manual placeholder for book 2 may be too, which made the server refuse it as "already in the library". Any other title still matches as a fallback for series with unreliable numbering.
+
 Sequence handling is deliberate: sequences are free text in Audiobookshelf, so comparison normalizes numerically (`01` and `1` are the same slot, `1.5` sorts between 1 and 2) and sorting is done in JS, because SQL would order 10 before 2.
 
 - `server/models/SeriesPlaceholder.js`, `server/utils/seriesPlaceholders.js` — model and pure matching rules, unit tested against plain objects.
@@ -467,7 +469,24 @@ Three-dot (context) menu rows were 28px tall with 12px text, which is hard to ta
 - React: `src/components/ui/ContextMenu.tsx` (shared by every three-dot menu). Not ported to Vue, by choice.
 - Verified with Playwright at iPhone 15 (393px) and iPhone 13 mini (375px): 44px rows, and the book page Tools submenu stays on screen directly under Tools. At 1280px rows are still 28px and the layout is the same.
 
+### Series reading orders (React client)
+
+The series page shows the series name at the top and a toggle between four orders: **Series** (by sequence, the default), **Published**, **Chronological** and **Custom**. The book grid and the reading order list both follow the toggle. The choice is remembered per series, per browser (`localStorage`).
+
+- **Published** comes from each book's published year, then published date, then series order. Books with no year go last. A story takes its anthology's year and date.
+- **Chronological** and **Custom** are arranged by hand in an "Edit order" dialog (drag to reorder, or start from series or publication order) and saved on the server, **one per series, shared by every user** like the rest of a series' metadata. Editing needs the update permission. Until one is saved, it shows series order with a note saying so.
+- **Storage is a new `seriesReadingOrders` table**, one row per series and order type, holding the ordered list as `[{ type: 'book'|'story'|'placeholder', id }]` (a book's id is its library item id). Not a metadata file: a series has no folder of its own, and its books can live in different folders. A new table rather than a column for the same reason as placeholders. The rows cascade with the series.
+- **Matching happens when the order is read.** A reference to something removed is skipped, and anything the saved order does not list (a book added later) follows it in series order, so nothing is hidden and the saved list never needs fixing.
+- **The grid is sorted by the server**, so it stays virtualized and keeps selection, play buttons and live updates. `getFilteredLibraryItems` accepts the fork-only sort keys `seriesOrder.publication`, `seriesOrder.chronological` and `seriesOrder.custom` when filtering by series (a `CASE` on library item id for the saved orders), with series sequence as the tie-break. Anywhere else the key is ignored. The grid can only show books, so stories and placeholders in a saved order appear only in the reading order list and the editor.
+- Server: `server/models/SeriesReadingOrder.js`, `server/utils/seriesReadingOrders.js` (new); `SeriesController` (`GET /api/series/:id/reading-order?order=…` now also returns `order` and `storedOrders`; new `PUT` and `DELETE /api/series/:id/reading-order/:orderType`); `libraryItemsBookFilters.js` (the sort keys, a helper at the top of the file so upstream's lines stay untouched); `Database.js`; `ApiRouter.js`.
+- React: `SeriesReadingOrderHeader.tsx`, `SeriesReadingOrderEditModal.tsx` (new); `SeriesClient.tsx`; `SeriesReadingOrder.tsx` (now takes its entries from the page instead of fetching them); `BookshelfClient.tsx` gained a `header` slot, with shelf visibility offset by the header's height.
+- Tests: `test/server/utils/seriesReadingOrders.test.js`, `test/server/controllers/SeriesReadingOrder.test.js` (grid sort and endpoints against an in-memory database). Checked in Chromium (phone and desktop sizes) against a scratch server: each toggle reorders the grid, a saved chronological order survives a reload, and clearing it returns to series order.
+
 ## 2. Tooling and infrastructure
+
+### Throwaway test instance (`test-server/`)
+
+A fourth instance on port **13382** for testing updates and branches against a generated library, never real data. `test-server/reset.sh` builds the fork server + React client from any git ref (`SERVER_SRC` / `CLIENT_SRC`), generates about 25 tiny books with ffmpeg (VBR MP3 without a Xing header, multi-file and multi-disc books, a series with a decimal sequence and an omnibus, a multi-series anthology, EPUBs, a truncated file, a nested book, a podcast), creates the root user and libraries over the API and scans. Variants for the Vue client and the official image (for upgrade tests) share the port and data. An optional Tailscale sidecar gives it its own tailnet node. Details in `test-server/README.md`.
 
 ### ESLint + CI lint gate (PR #6 — `78d9a22`)
 
@@ -523,6 +542,18 @@ Upstream syncs may conflict on these `uses:` lines if upstream bumps them differ
 - **Browser sign-in across instances:** all three run on the same host, and browser cookies are shared across ports on one host, so signing in to one instance can sign you out of another. Use a different hostname per instance (`localhost`, `127.0.0.1`, the machine's LAN IP) or a separate browser profile.
 
 Verified in the environment the change was written in: the compose file passes `docker compose config` with both services; the seed script was run against a scratch instance (copy is byte-identical, cache and logs skipped, overwrite and wrong-folder guards work) and the fork server booted on the seeded copy with every item present; `docker buildx build --check` fetches the React repo from its GitHub URL and parses its Dockerfile without warnings; and the Dockerfile's server compile stage builds against this repo (`npm ci` plus `build:server`), with the fork's models, providers and scanner exclusion present in the compiled output. Not verified there, because the egress proxy blocks the hosts involved: the Alpine package step (`dl-cdn.alpinelinux.org`) and the React dependency install (`foliate-js` from `codeload.github.com`). **The first full build happens on your machine.**
+
+### Auto-update from GHCR, held while busy
+
+Merges to `master` (in either fork repository) rebuild the fork image in GitHub Actions and push it to GHCR; Watchtower on hpnas pulls it, but a pre-update hook holds the update while the server is working. Full notes and setup: `docs/fork-auto-update.md`.
+
+- `.github/workflows/fork-images.yml` (new) — builds `ghcr.io/rusty324/audiobookshelf-fork-react` (React fork's Dockerfile with this repo as `abs-server`; the root `Dockerfile` would bundle upstream's pinned client instead), tags `latest` and `sha-<server>-<client>`, pushes with `GITHUB_TOKEN`. Also a reusable workflow: the React fork's `fork-image.yml` calls it on its own merges. Written before the v3 sync with a second, Vue image; reworked for React only before merging.
+- `GET /healthcheck/busy` (`server/utils/busyStatus.js`, new; one route in `server/Server.js`) — loopback-only, answers whether tasks, queued embeds or podcast downloads, backups or recent playback are in progress.
+- `server/managers/BackupManager.js` — `runBackup` counts running backups (`backupsRunning`); the old body is `runBackupUnguarded`. On a sync that changes `runBackup`, keep the wrapper.
+- `server/utils/updateGateCheck.js` (new) — the hook: exit 75 (Watchtower: skip for now) when busy or unsure, 0 when idle or not listening.
+- `docker-compose.auto-update.yml` (new) — same `fork-react` service and `fork-data` folder as `docker-compose.yml`, from the GHCR image, plus Watchtower (`nickfedor/watchtower`, the maintained fork) limited to labelled containers.
+
+Verified in the environment the change was written in: unit tests; the built server reports busy during a real m4b encode, a scan, a backup and a playback session, and refuses a non-loopback caller (also through a Docker port mapping); and an end-to-end run with Watchtower 1.25.1 against a local registry: a new image pushed mid-encode was skipped on three checks, then applied once the encode (and the watcher scan it caused) finished, the m4b came out whole, and an unlabelled container was left alone. Not verified there: the GitHub Actions builds themselves (they only run on `master`) and the real images (the Alpine package mirror is blocked there; the test used a stand-in image with the same server code).
 
 ### Dependency security fixes + Dependabot (PR #10 — `7a532f0`)
 

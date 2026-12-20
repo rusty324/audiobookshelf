@@ -104,6 +104,30 @@ describe('seriesPlaceholders', () => {
       expect(isFulfilled({ sequence: '', title: 'Turn Coat' }, [{ sequence: '', title: 'Storm Front' }])).to.be.false
     })
 
+    describe('a title that is only the series name', () => {
+      // Book 1 is titled after the series, and the user names the book 2
+      // placeholder after the series too. Seen as a 409 on "Reborn as a Demonic Tree".
+      const seriesName = 'Reborn as a Demonic Tree'
+      const books = [{ sequence: '1', title: 'Reborn as a Demonic Tree' }]
+
+      it('is not a match when both sides carry different sequences', () => {
+        expect(isFulfilled({ sequence: '2', title: 'Reborn as a Demonic Tree' }, books, seriesName)).to.be.false
+      })
+
+      it('still matches when either side has no sequence', () => {
+        expect(isFulfilled({ sequence: '', title: 'Reborn as a Demonic Tree' }, books, seriesName)).to.be.true
+        expect(isFulfilled({ sequence: '2', title: 'Reborn as a Demonic Tree' }, [{ sequence: '', title: 'Reborn as a Demonic Tree' }], seriesName)).to.be.true
+      })
+
+      it('still matches on sequence', () => {
+        expect(isFulfilled({ sequence: '1', title: 'Reborn as a Demonic Tree' }, books, seriesName)).to.be.true
+      })
+
+      it('keeps the title fallback for any other title', () => {
+        expect(isFulfilled({ sequence: '99', title: 'small favor' }, booksInSeries, 'The Dresden Files')).to.be.true
+      })
+    })
+
     it('returns false when the library has no books in the series', () => {
       expect(isFulfilled({ sequence: '1', title: 'Storm Front' }, [])).to.be.false
       expect(isFulfilled({ sequence: '1', title: 'Storm Front' }, null)).to.be.false
@@ -233,6 +257,12 @@ describe('seriesPlaceholders', () => {
 
     it('allows a different entry', () => {
       expect(isDuplicate({ sequence: '12', title: 'Changes' }, existing)).to.be.false
+    })
+
+    it('does not treat two entries titled after the series as duplicates when their sequences differ', () => {
+      const named = [{ sequence: '3', title: 'Reborn as a Demonic Tree' }]
+      expect(isDuplicate({ sequence: '2', title: 'Reborn as a Demonic Tree' }, named, 'Reborn as a Demonic Tree')).to.be.false
+      expect(isDuplicate({ sequence: '3', title: 'Reborn as a Demonic Tree' }, named, 'Reborn as a Demonic Tree')).to.be.true
     })
 
     it('does not treat two unsequenced entries as duplicates of each other', () => {

@@ -6,7 +6,38 @@ const authorFilters = require('./authorFilters')
 const ShareManager = require('../../managers/ShareManager')
 const { profile } = require('../profiler')
 const stringifySequelizeQuery = require('../stringifySequelizeQuery')
+const seriesReadingOrders = require('../seriesReadingOrders')
 const countCache = new Map()
+
+/**
+ * Fork: the order of a series' book grid for one of the series page's reading
+ * orders. Series order is the grid's default and needs nothing here. The
+ * caller adds series sequence as the secondary sort, so ties and books a
+ * stored order does not list fall back to series order.
+ *
+ * @param {string} sortBy 'seriesOrder.publication' | 'seriesOrder.chronological' | 'seriesOrder.custom'
+ * @param {string} seriesId
+ * @param {boolean} sortDesc
+ * @returns {Promise<Sequelize.order|null>} null for an unknown key, or a stored order nobody has saved
+ */
+async function getSeriesReadingOrderSort(sortBy, seriesId, sortDesc) {
+  const dir = sortDesc ? 'DESC' : 'ASC'
+  if (sortBy === seriesReadingOrders.GridSortKeys.publication) {
+    // Same rule as seriesReadingOrders.sortByPublication: year, then date, undated last
+    return [[Sequelize.literal(`CAST(\`book\`.\`publishedYear\` AS INTEGER) ${dir} NULLS LAST`)], [Sequelize.literal(`\`book\`.\`publishedDate\` ${dir} NULLS LAST`)]]
+  }
+
+  const orderType = Object.keys(seriesReadingOrders.GridSortKeys).find((type) => seriesReadingOrders.GridSortKeys[type] === sortBy)
+  if (!orderType || !seriesReadingOrders.isStoredOrderType(orderType)) return null
+
+  const stored = await Database.seriesReadingOrderModel.getForSeriesAndType(seriesId, orderType)
+  const ids = seriesReadingOrders.bookIdsInOrder(stored?.entries)
+  if (!ids.length) return null
+
+  // Position in the stored list; unlisted books after every listed one
+  const cases = ids.map((id, index) => `WHEN ${Database.sequelize.escape(id)} THEN ${index}`).join(' ')
+  return [[Sequelize.literal(`CASE \`libraryItem\`.\`id\` ${cases} ELSE ${ids.length} END`), dir]]
+}
 
 module.exports = {
   /**
@@ -438,7 +469,15 @@ module.exports = {
       separate: true
     }
 
-    const sortOrder = this.getOrder(sortBy, sortDesc, collapseseries)
+    // Fork: the series page's reading orders. Only meaningful within one
+    // series; anywhere else the key is dropped and the default order applies.
+    let seriesReadingOrderSort = null
+    if (typeof sortBy === 'string' && sortBy.startsWith('seriesOrder.')) {
+      if (filterGroup === 'series') seriesReadingOrderSort = await getSeriesReadingOrderSort(sortBy, filterValue, sortDesc)
+      sortBy = null
+    }
+
+    const sortOrder = seriesReadingOrderSort ?? this.getOrder(sortBy, sortDesc, collapseseries)
 
     const libraryItemIncludes = []
     const bookIncludes = []
