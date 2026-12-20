@@ -1,16 +1,14 @@
 ### FORK COMPARISON DOCKER COMPOSE ###
-# Runs this fork twice, once per client, next to your OFFICIAL Audiobookshelf
+# Runs this fork (server + React client) next to your OFFICIAL Audiobookshelf
 # instance (which keeps running from its own compose file, untouched):
 #
 #   Official (your existing setup)   http://localhost:13378
-#   Fork, Vue client                 http://localhost:13380   service: fork-vue
 #   Fork, React client               http://localhost:13381   service: fork-react
 #
-# First time: seed both fork instances with a copy of the official instance's
+# First time: seed the fork instance with a copy of the official instance's
 # users, libraries and progress (see scripts/seed-fork-instances.sh), then
 #
-#   docker compose up -d --build                  # both fork instances
-#   docker compose up -d --build fork-vue         # or just one
+#   docker compose up -d --build
 #
 # Settings below can be overridden in a .env file next to this one:
 #
@@ -25,28 +23,12 @@
 # - Each fork instance has its OWN copy of the database under ./fork-data.
 #   Never point a fork instance at the official config directory: two servers
 #   writing one SQLite database at once can corrupt it.
-# - The media is mounted READ-ONLY in both fork instances, so only your
+# - The media is mounted READ-ONLY in the fork instance, so only your
 #   official instance ever writes to it. Anything in a fork instance that
 #   writes into the media folders fails there by design: organize into
 #   folders, uploads, podcast downloads, embed metadata, and covers or
 #   metadata stored next to the book.
 services:
-  fork-vue:
-    # This fork's server and Vue client, from this repository's Dockerfile
-    build:
-      context: .
-    image: audiobookshelf-fork-vue:local
-    ports:
-      - 13380:80
-    volumes:
-      - ${AUDIOBOOKS_DIR:-/mnt/media/audiobooks}:${AUDIOBOOKS_MOUNT:-/audiobooks}:ro
-      # Podcasts: uncomment and match the official container's path if you use them
-      # - /mnt/media/podcasts:/podcasts:ro
-      - ./fork-data/vue/config:/config
-      - ./fork-data/vue/metadata:/metadata
-    restart: unless-stopped
-    # user: 1000:1000
-
   fork-react:
     # This fork's server together with this fork's React client, from the
     # React repo's own Dockerfile. The React side is fetched from GitHub at
