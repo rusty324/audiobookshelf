@@ -11,6 +11,7 @@ npm-debug.log
 /metadata
 dev.js
 test/
+# Build output left over from the removed Vue client
 /client/.nuxt/
 /client/dist/
 /dist/
@@ -19,3 +20,4 @@ test/
 **/node_modules
 /examples/docker-compose/config
 /examples/docker-compose/metadata
+/client-react/

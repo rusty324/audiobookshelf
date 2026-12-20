@@ -16,6 +16,17 @@ This document records how this fork (`rusty324/audiobookshelf`) differs from ups
 
 <!-- SYNC-STATUS:END -->
 
+### Upstream v3 sync (2026-12-20): React only
+
+Merged upstream **`master`** at `b92e751` (65 commits): the **v3.0.0** release. Upstream removed the Vue client from this repository; the server now serves only the React client and refuses to start without `REACT_CLIENT_PATH` (in development, `npm run fetch-client` downloads the pinned runtime). Upstream also removed the dev container and the unused libarchive comic extractor, added Debian packaging, and made API key deletion check that only root can delete root's keys.
+
+**Decision (owner, 2026-12-20): the fork follows upstream and goes React only.** The Vue client is deleted, including the fork's Vue-only files (`client/` components, `client/plugins/chapterCsv.js`, `client/players/voiceBoost.js`, `standalone-back`) and their tests under `test/server/clientPlugins/`. The `fork-vue` service (port 13380), `examples/docker-compose/fork-vue.yml`, the Vue lint job and the `client/` Dependabot entry are gone, and `scripts/seed-fork-instances.sh` seeds only `fork-react`. Vue file paths in the feature entries below are kept as history.
+
+- **Lost with Vue:** the **Organize into folders** buttons had no React port. The server endpoint `POST /api/items/:id/organize` still works; only the UI is missing.
+- **Conflicts:** `.dockerignore` (kept both sides) and `ApiKeyController.js` (comment only, took upstream). Upstream's deletions of 28 Vue files the fork had changed were accepted.
+- **Root `Dockerfile`** now builds the server with upstream's **pinned official React client** (`clientReactRelease` in `package.json`), not the fork's React client. The `fork-react` compose service still builds from the React fork, so fork React features are only in that image.
+- **Verified:** server lint and 770 tests (1 pending) pass. The built server ran with the merged React fork client (`-r`): init, login, library scan and the home page load with no page errors.
+
 ### Upstream master syncs (2026-12-09 and 2026-12-11)
 
 Two small syncs. Upstream is still on **2.38.0** with no migrations.
@@ -85,18 +96,13 @@ The script works entirely from local history — no network access to upstream i
 
 ---
 
-## Client policy: both clients (freeze lifted 2026-11-28)
+## Client policy: React only (from 2026-12-20)
 
-**Fork features are built for both the Vue client (`client/`) and the React client (`rusty324/audiobookshelf-client-react`).** The Vue client was frozen from 2026-10-13 (PR #22) and unfrozen on 2026-11-28 at the owner's request (PR #29 — `50f16c9`), with the features added to React during the freeze ported back:
+**Fork features are built for the React client (`rusty324/audiobookshelf-client-react`) only.** Upstream v3 deleted the Vue client and the fork followed (see the v3 sync above). Every fork feature with server logic lives in this repository.
 
-- **Anthology stories** — see the entry below.
-- **Listening log reliability** (React PR #9) — a failed flush is retried once instead of losing the batch, and buffered events are sent when the tab is hidden or closed. Porting it found a flaw in the React version: a batch retried after the player had moved to a new session was sent under the new session's id. The Vue port drops such a batch, and React PR #10 (`d51c22a`) fixed React the same way.
+> ℹ️ **`docker-compose.yml` runs the fork for comparison with an official instance:** one fork server, `fork-react` (port 13381), next to the owner's official Audiobookshelf instance (port 13378, its own compose file, untouched). It is seeded with a **copy** of the official instance's data by `scripts/seed-fork-instances.sh` and mounts the media **read-only**. The Vue instance on port 13380 was retired on 2026-12-20.
 
-Upstream is moving to React and no longer reviews Vue frontend changes, so Vue-side fork work is maintained here only. This repository is also the server, and every fork feature with server logic lives here regardless of client.
-
-> ℹ️ **`docker-compose.yml` runs the fork for comparison with an official instance.** A server serves exactly one client (the Vue build by default, the React client when `REACT_CLIENT_PATH` is set), so compose runs **two fork servers**, `fork-vue` (port 13380) and `fork-react` (port 13381), next to the owner's official Audiobookshelf instance (port 13378, its own compose file, untouched). Both are seeded with a **copy** of the official instance's data by `scripts/seed-fork-instances.sh` and mount the media **read-only**. Details under _Docker Compose builds locally_ below.
-
-Dependabot still watches `client/`, because the `audiobookshelf` service builds the Vue client and its dependency security updates apply to what runs.
+Earlier history: the Vue client was frozen from 2026-10-13 (PR #22), unfrozen on 2026-11-28 (PR #29 — `50f16c9`), and features were built for both clients until the v3 sync.
 
 ---
 
@@ -690,7 +696,7 @@ PASS  series reorder (3, middle swap)
 | **Series placeholders**               | ✅ **Ported** — React PR #6 (`8ccd4254`)                                                                                            |
 | **Anthology stories**                 | ✅ **Built React-first** — React PR #8 (`cff321d`), then ported back to Vue in PR #29 (`50f16c9`)                                   |
 | **Set chapter start from the player** | ✅ **Both clients** — built in Vue and React together (server PR and React PR, 2026-11-30)                                          |
-| **Organize into folders** (UI)        | ⚠️ Not ported. Depends on this fork's server-only `POST /api/items/:id/organize`, so it is useful only against this server.         |
+| **Organize into folders** (UI)        | ⚠️ Not ported, and the Vue UI was deleted in the v3 sync, so there is currently no UI. The server endpoint still works.              |
 | Four one-line Vue bug fixes           | No action needed — they fix Vue code the rewrite does not carry over.                                                               |
 | `client/.eslintrc.js`                 | Obsolete; the React repo has its own `eslint.config.js`.                                                                            |
 | `client/strings/en-us.json`           | Keys re-added per feature; the React client has its own `src/locales/en-us.json` (types derive from it, so new keys are type-safe). |
@@ -724,6 +730,6 @@ The organize feature is deliberately **server endpoint + thin UI**: `POST /api/i
 
 - **Upstreaming is not a goal** for this project — both forks are maintained independently. The React fork will need periodic syncing with its own upstream, and the opt-in `orderable` design keeps the conflict surface small if upstream later builds its own reorder UI.
 - **Avoid large new Vue-side investments.** Small self-contained wins are still fine — the sunk cost is minutes.
-- **A future sync of _this_ repo may remove `client/` wholesale** if upstream drops the Vue client from the server repo. That would be a removal rather than a conflict — review before syncing.
+- **Upstream v3 removed `client/`** and the fork followed on 2026-12-20 (see the v3 sync).
 - **Test the React client against a throwaway config first.** It is more mature than an early rewrite, so the parity risk is lower than it once looked, but it is still not what this server ships by default.
 - Upstream's rewrite resolves this fork's Nuxt 2 / Vue 2 end-of-life exposure at no cost to us.
