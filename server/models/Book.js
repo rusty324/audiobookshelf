@@ -558,11 +558,56 @@ class Book extends Model {
       hasUpdates = true
     }
 
+    if (await this.applySeriesOrder(seriesNamesCleaned)) {
+      hasUpdates = true
+    }
+
     return {
       seriesRemoved,
       seriesAdded,
       hasUpdates
     }
+  }
+
+  /**
+   * Fork: put the book's series in the order the request listed them.
+   *
+   * There is no position column: every query that loads a book's series orders
+   * them by bookSeries.createdAt, so the order is stored by rewriting those
+   * timestamps, starting from the earliest one the book already has. Series
+   * added in this request get createdAt at insert time and so land last until
+   * this runs. Nothing is written when the stored order already matches.
+   *
+   * @param {string[]} seriesNamesInOrder - lower-cased series names, in the requested order
+   * @returns {Promise<boolean>} true if the stored order changed
+   */
+  async applySeriesOrder(seriesNamesInOrder) {
+    if (!this.series?.length) return false
+
+    const position = (se) => {
+      const index = seriesNamesInOrder.indexOf(se.name.toLowerCase())
+      return index === -1 ? seriesNamesInOrder.length : index
+    }
+    const ordered = [...this.series].sort((a, b) => position(a) - position(b))
+    const times = ordered.map((se) => new Date(se.bookSeries.createdAt).valueOf())
+
+    // Already strictly increasing in the requested order. Equal timestamps would
+    // leave the database free to return either order, so those are rewritten too.
+    const inOrder = times.every((time, i) => i === 0 || time > times[i - 1])
+    this.series = ordered
+    if (inOrder) return false
+
+    /** @type {typeof import('./BookSeries')} */
+    const bookSeriesModel = this.sequelize.models.bookSeries
+    const known = times.filter((time) => Number.isFinite(time))
+    const start = known.length ? Math.min(...known) : Date.now()
+    for (let i = 0; i < ordered.length; i++) {
+      const createdAt = new Date(start + i)
+      await bookSeriesModel.update({ createdAt }, { where: { id: ordered[i].bookSeries.id }, silent: true })
+      ordered[i].bookSeries.createdAt = createdAt
+    }
+    Logger.debug(`[Book] "${this.title}" Reordered series to ${ordered.map((se) => `"${se.name}"`).join(', ')}`)
+    return true
   }
 
   /**

@@ -68,4 +68,89 @@ describe('Book author and series updates', () => {
     const links = await Database.bookAuthorModel.findAll({ where: { bookId: book.id, authorId: author.id } })
     expect(links).to.have.lengthOf(1)
   })
+  describe('series order', () => {
+    /** Reload the book's series the way the item routes do, ordered by bookSeries.createdAt */
+    const loadSeriesNames = async () => {
+      const reloaded = await Database.bookModel.findByPk(book.id, {
+        include: { model: Database.seriesModel, through: { attributes: ['id', 'sequence', 'createdAt'] } },
+        order: [[Database.seriesModel, 'bookSeries', 'createdAt', 'ASC']]
+      })
+      return reloaded.series.map((se) => se.name)
+    }
+
+    const loadBook = async () => {
+      book = await Database.bookModel.findByPk(book.id, {
+        include: { model: Database.seriesModel, through: { attributes: ['id', 'sequence', 'createdAt'] } },
+        order: [[Database.seriesModel, 'bookSeries', 'createdAt', 'ASC']]
+      })
+      book.authors = []
+    }
+
+    beforeEach(async () => {
+      await book.updateSeriesFromRequest(
+        [
+          { name: 'Star Wars: Legends', sequence: '' },
+          { name: 'Star Wars: The Force Unleashed', sequence: '1' }
+        ],
+        library.id
+      )
+      await loadBook()
+    })
+
+    it('stores a reordered list in the requested order', async () => {
+      expect(await loadSeriesNames()).to.deep.equal(['Star Wars: Legends', 'Star Wars: The Force Unleashed'])
+
+      const result = await book.updateSeriesFromRequest(
+        [
+          { name: 'Star Wars: The Force Unleashed', sequence: '1' },
+          { name: 'Star Wars: Legends', sequence: '' }
+        ],
+        library.id
+      )
+
+      expect(result.hasUpdates).to.be.true
+      expect(book.series.map((se) => se.name)).to.deep.equal(['Star Wars: The Force Unleashed', 'Star Wars: Legends'])
+      expect(await loadSeriesNames()).to.deep.equal(['Star Wars: The Force Unleashed', 'Star Wars: Legends'])
+    })
+
+    it('reports no update when the order is unchanged', async () => {
+      const result = await book.updateSeriesFromRequest(
+        [
+          { name: 'Star Wars: Legends', sequence: '' },
+          { name: 'Star Wars: The Force Unleashed', sequence: '1' }
+        ],
+        library.id
+      )
+
+      expect(result.hasUpdates).to.be.false
+    })
+
+    it('places a newly added series where the request put it', async () => {
+      await book.updateSeriesFromRequest(
+        [
+          { name: 'Star Wars: Legends', sequence: '' },
+          { name: 'Galaxy of Fear', sequence: '2' },
+          { name: 'Star Wars: The Force Unleashed', sequence: '1' }
+        ],
+        library.id
+      )
+
+      expect(await loadSeriesNames()).to.deep.equal(['Star Wars: Legends', 'Galaxy of Fear', 'Star Wars: The Force Unleashed'])
+    })
+
+    it('rewrites tied timestamps so the order is defined', async () => {
+      const links = await Database.bookSeriesModel.findAll({ where: { bookId: book.id } })
+      const tie = new Date('2020-01-01T00:00:00Z')
+      for (const link of links) {
+        await Database.bookSeriesModel.update({ createdAt: tie }, { where: { id: link.id }, silent: true })
+      }
+      await loadBook()
+
+      const order = [...book.series].reverse().map((se) => ({ name: se.name, sequence: se.bookSeries.sequence || '' }))
+      const result = await book.updateSeriesFromRequest(order, library.id)
+
+      expect(result.hasUpdates).to.be.true
+      expect(await loadSeriesNames()).to.deep.equal(order.map((se) => se.name))
+    })
+  })
 })
