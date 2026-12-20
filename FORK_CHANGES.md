@@ -22,7 +22,7 @@ Merged upstream **`master`** at `b92e751` (65 commits): the **v3.0.0** release. 
 
 **Decision (owner, 2026-12-20): the fork follows upstream and goes React only.** The Vue client is deleted, including the fork's Vue-only files (`client/` components, `client/plugins/chapterCsv.js`, `client/players/voiceBoost.js`, `standalone-back`) and their tests under `test/server/clientPlugins/`. The `fork-vue` service (port 13380), `examples/docker-compose/fork-vue.yml`, the Vue lint job and the `client/` Dependabot entry are gone, and `scripts/seed-fork-instances.sh` seeds only `fork-react`. Vue file paths in the feature entries below are kept as history.
 
-- **Lost with Vue:** the **Organize into folders** buttons had no React port. The server endpoint `POST /api/items/:id/organize` still works; only the UI is missing.
+- **Lost with Vue:** the **Organize into folders** buttons had no React port. The server endpoint `POST /api/items/:id/organize` still worked; the UI was ported to React on 2026-12-20 (see the feature entry).
 - **Conflicts:** `.dockerignore` (kept both sides) and `ApiKeyController.js` (comment only, took upstream). Upstream's deletions of 28 Vue files the fork had changed were accepted.
 - **Root `Dockerfile`** now builds the server with upstream's **pinned official React client** (`clientReactRelease` in `package.json`), not the fork's React client. The `fork-react` compose service still builds from the React fork, so fork React features are only in that image.
 - **Verified:** server lint and 770 tests (1 pending) pass. The built server ran with the merged React fork client (`-r`): init, login, library scan and the home page load with no page errors.
@@ -118,6 +118,8 @@ Admin-only, per-item action that moves a book's files into a canonical `[author]
 - `client/components/cards/LazyBookCard.vue`, `client/components/modals/item/tabs/Tools.vue` — UI entry points.
 - `client/strings/en-us.json` — organize button/label/confirm/toast strings.
 - `test/server/utils/fileUtils.test.js` — unit tests for the two helpers.
+- **React port (2026-12-20, React PR REACT_PR):** "Organize into folders" in the item more-menu (book cards and the item page, next to Re-Scan), admin and books only, behind a confirm. `organizeLibraryItemAction` returns the server's refusal as `{ error }` so its reason shows in production. The Vue entry points above are gone.
+- **Fix (server PR SERVER_PR):** a single-file book whose target folder already existed (e.g. a second copy of a book already organized) had its file moved into that folder, so one library item ended up owning both books' files and two items shared one path. `organize()` now answers 409 when a single-file item's target folder exists. Regression test in `test/server/controllers/ForkFixes.test.js`.
 
 ### Series reorder buttons (PR #4 — `78444b1`)
 
@@ -696,7 +698,7 @@ PASS  series reorder (3, middle swap)
 | **Series placeholders**               | ✅ **Ported** — React PR #6 (`8ccd4254`)                                                                                            |
 | **Anthology stories**                 | ✅ **Built React-first** — React PR #8 (`cff321d`), then ported back to Vue in PR #29 (`50f16c9`)                                   |
 | **Set chapter start from the player** | ✅ **Both clients** — built in Vue and React together (server PR and React PR, 2026-11-30)                                          |
-| **Organize into folders** (UI)        | ⚠️ Not ported, and the Vue UI was deleted in the v3 sync, so there is currently no UI. The server endpoint still works.             |
+| **Organize into folders** (UI)        | ✅ **Ported** — React PR REACT_PR (2026-12-20), after the Vue UI was deleted in the v3 sync                                         |
 | Four one-line Vue bug fixes           | No action needed — they fix Vue code the rewrite does not carry over.                                                               |
 | `client/.eslintrc.js`                 | Obsolete; the React repo has its own `eslint.config.js`.                                                                            |
 | `client/strings/en-us.json`           | Keys re-added per feature; the React client has its own `src/locales/en-us.json` (types derive from it, so new keys are type-safe). |

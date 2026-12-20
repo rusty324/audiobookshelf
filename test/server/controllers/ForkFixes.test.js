@@ -142,6 +142,16 @@ describe('Fork fixes', () => {
       expect(Watcher.addIgnoreDir.called).to.be.false
     })
 
+    it('refuses to move a single-file book into a folder that already exists', async () => {
+      // Another book already lives in the target folder; moving this file in would merge them
+      fs.pathExists.withArgs('/lib/An Author/The Book').resolves(true)
+      const res = fakeRes()
+      await LibraryItemController.organize.bind(apiRouter)(organizeReq({ path: '/lib/loose.mp3', isFile: true }), res)
+      expect(res.statusCode).to.equal(409)
+      expect(fs.move.called).to.be.false
+      expect(fs.ensureDir.called).to.be.false
+    })
+
     it('answers 500 and releases the watcher when the rescan fails after the move', async () => {
       sinon.stub(LibraryItemScanner, 'scanLibraryItem').rejects(new Error('scan blew up'))
       const res = fakeRes()

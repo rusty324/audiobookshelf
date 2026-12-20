@@ -982,6 +982,12 @@ class LibraryItemController {
       Logger.error(`[LibraryItemController] organize: Target already exists "${collisionTarget}"`)
       return res.status(409).send('A file or folder already exists at the target location')
     }
+    // A single-file item needs a new folder too: moving its file into another
+    // book's folder would merge the two books into one library item
+    if (isFile && (await fs.pathExists(newPath))) {
+      Logger.error(`[LibraryItemController] organize: Target folder already exists "${newPath}"`)
+      return res.status(409).send('A folder already exists at the target location')
+    }
 
     // A book that currently IS the author (or series) folder would be moved
     // into itself, which the filesystem refuses with an unhelpful error
