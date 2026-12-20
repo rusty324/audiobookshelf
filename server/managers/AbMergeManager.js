@@ -8,7 +8,7 @@ const Ffmpeg = require('../libs/fluentFfmpeg')
 const SocketAuthority = require('../SocketAuthority')
 const { isWritable, copyToExisting } = require('../utils/fileUtils')
 const TrackProgressMonitor = require('../objects/TrackProgressMonitor')
-const { verifyMergedFile } = require('../utils/m4bVerification')
+const { verifyMergedFile, measureAudioFiles, remapChaptersToTracks } = require('../utils/m4bVerification')
 
 /**
  * @typedef AbMergeEncodeOptions
@@ -121,6 +121,69 @@ class AbMergeManager {
       return
     }
 
+    this.pendingTasks.push({
+      id: task.id,
+      task
+    })
+
+    // The progress bar is split between the steps. Measuring and verifying
+    // decode the audio, which is much faster than encoding it
+    const measureFraction = 0.1
+    const encodeFraction = 0.75
+    const embedFraction = 0.03
+    const verifyFraction = 1 - measureFraction - encodeFraction - embedFraction
+
+    // Measure how long each file really plays. The lengths stored by the scan
+    // come from file headers and can be far too short (VBR MP3s without a Xing
+    // header, files replaced without a rescan). ffmpeg's concat demuxer places
+    // each file at the end of the previous one's length, so short lengths make
+    // it overlap the files and write a short m4b.
+    const audioFiles = libraryItem.media.includedAudioFiles
+    const storedDurations = audioFiles.map((t) => t.duration)
+    let measuredDurations
+    try {
+      const measured = await measureAudioFiles(task.data.originalTrackPaths, {
+        expectedDurations: storedDurations,
+        onProgress: (fraction) => SocketAuthority.adminEmitter('task_progress', { libraryItemId: libraryItem.id, progress: 100 * fraction * measureFraction }),
+        onProcess: (handle) => {
+          if (handle) task.data.ffmpeg = handle
+          else delete task.data.ffmpeg
+        }
+      })
+      if (measured.failedPath) {
+        task.setFailed({ text: `Could not read audio file ${Path.basename(measured.failedPath)}`, key: 'MessageTaskM4bCouldNotReadAudioFile', subs: [Path.basename(measured.failedPath)] })
+        this.removeTask(task, true)
+        return
+      }
+      measuredDurations = measured.durations
+    } catch (error) {
+      delete task.data.ffmpeg
+      if (error.message === 'FFMPEG_CANCELED' || task.isFailed) {
+        Logger.info(`[AbMergeManager] Task cancelled ${task.id}`)
+        return
+      }
+      Logger.error(`[AbMergeManager] Failed to measure audio files`, error)
+      task.setFailed({ text: 'Failed to merge audio files', key: 'MessageTaskFailedToMergeAudioFiles' })
+      this.removeTask(task, true)
+      return
+    }
+    if (task.isFailed) {
+      Logger.info(`[AbMergeManager] Task cancelled ${task.id}`)
+      return
+    }
+    const measuredTotal = measuredDurations.reduce((a, b) => a + b, 0)
+    const offTracks = measuredDurations.filter((d, i) => Math.abs(d - (storedDurations[i] || 0)) > 1).length
+    if (offTracks) {
+      Logger.warn(`[AbMergeManager] ${offTracks} of ${audioFiles.length} audio files play for a different length than the library has stored (library ${task.data.duration}s, measured ${measuredTotal}s). Using the measured lengths.`)
+      const { chapters, remapped } = remapChaptersToTracks(task.data.chapters, storedDurations, measuredDurations)
+      if (remapped) {
+        Logger.warn(`[AbMergeManager] Chapters follow the audio files, so they were moved to the measured file lengths`)
+        task.data.chapters = chapters
+      }
+    }
+    task.data.duration = measuredTotal
+    const tracksToMerge = audioFiles.map((t, i) => ({ index: t.index, metadata: t.metadata, duration: measuredDurations[i] }))
+
     // Create ffmetadata file
     if (!(await ffmpegHelpers.writeFFMetadataFile(task.data.ffmetadataObject, task.data.chapters, task.data.ffmetadataPath))) {
       Logger.error(`[AudioMetadataManager] Failed to write ffmetadata file for audiobook "${task.data.libraryItemId}"`)
@@ -133,28 +196,19 @@ class AbMergeManager {
       return
     }
 
-    this.pendingTasks.push({
-      id: task.id,
-      task
-    })
-
-    // The verify step decodes the whole m4b, which is much faster than encoding it
-    const encodeFraction = 0.85
-    const embedFraction = 0.03
-    const verifyFraction = 1 - encodeFraction - embedFraction
     let mergeStderr = ''
     try {
       const trackProgressMonitor = new TrackProgressMonitor(
-        libraryItem.media.includedAudioFiles.map((t) => t.duration),
+        measuredDurations,
         (trackIndex) => SocketAuthority.adminEmitter('track_started', { libraryItemId: libraryItem.id, ino: task.data.inos[trackIndex] }),
         (trackIndex, progressInTrack, taskProgress) => {
           SocketAuthority.adminEmitter('track_progress', { libraryItemId: libraryItem.id, ino: task.data.inos[trackIndex], progress: progressInTrack })
-          SocketAuthority.adminEmitter('task_progress', { libraryItemId: libraryItem.id, progress: taskProgress * encodeFraction })
+          SocketAuthority.adminEmitter('task_progress', { libraryItemId: libraryItem.id, progress: 100 * measureFraction + taskProgress * encodeFraction })
         },
         (trackIndex) => SocketAuthority.adminEmitter('track_finished', { libraryItemId: libraryItem.id, ino: task.data.inos[trackIndex] })
       )
       task.data.ffmpeg = new Ffmpeg()
-      mergeStderr = await ffmpegHelpers.mergeAudioFiles(libraryItem.media.includedAudioFiles, task.data.duration, task.data.itemCachePath, task.data.tempFilepath, encodingOptions, (progress) => trackProgressMonitor.update(progress), task.data.ffmpeg)
+      mergeStderr = await ffmpegHelpers.mergeAudioFiles(tracksToMerge, task.data.duration, task.data.itemCachePath, task.data.tempFilepath, encodingOptions, (progress) => trackProgressMonitor.update(progress), task.data.ffmpeg)
       delete task.data.ffmpeg
       trackProgressMonitor.finish()
     } catch (error) {
@@ -182,8 +236,8 @@ class AbMergeManager {
         1,
         'audio/mp4',
         (progress) => {
-          Logger.debug(`[AbMergeManager] Embedding metadata progress: ${100 * encodeFraction + progress * embedFraction}`)
-          SocketAuthority.adminEmitter('task_progress', { libraryItemId: libraryItem.id, progress: 100 * encodeFraction + progress * embedFraction })
+          Logger.debug(`[AbMergeManager] Embedding metadata progress: ${100 * (measureFraction + encodeFraction) + progress * embedFraction}`)
+          SocketAuthority.adminEmitter('task_progress', { libraryItemId: libraryItem.id, progress: 100 * (measureFraction + encodeFraction) + progress * embedFraction })
         },
         task.data.ffmpeg
       )
@@ -213,8 +267,9 @@ class AbMergeManager {
         expectedDuration: task.data.duration,
         expectedChapterCount: task.data.chapters?.length || 0,
         inputPaths: task.data.originalTrackPaths,
+        inputsMeasured: true,
         onProgress: (fraction) => {
-          SocketAuthority.adminEmitter('task_progress', { libraryItemId: libraryItem.id, progress: 100 * (encodeFraction + embedFraction + fraction * verifyFraction) })
+          SocketAuthority.adminEmitter('task_progress', { libraryItemId: libraryItem.id, progress: 100 * (measureFraction + encodeFraction + embedFraction + fraction * verifyFraction) })
         },
         onProcess: (handle) => {
           if (handle) task.data.ffmpeg = handle
