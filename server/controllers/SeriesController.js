@@ -182,7 +182,8 @@ class SeriesController {
     const booksInSeries = await getCoveredEntriesForSeries(req)
     const unfulfilled = seriesPlaceholders.filterUnfulfilled(
       placeholders.map((p) => p.toJSONForClient()),
-      booksInSeries
+      booksInSeries,
+      req.series.name
     )
     res.json({
       placeholders: unfulfilled,
@@ -205,12 +206,12 @@ class SeriesController {
     }
 
     const booksInSeries = await getCoveredEntriesForSeries(req)
-    if (seriesPlaceholders.conflictsWithLibrary(input, booksInSeries)) {
+    if (seriesPlaceholders.conflictsWithLibrary(input, booksInSeries, req.series.name)) {
       return res.status(409).send('A book matching this placeholder is already in the library')
     }
 
     const existing = await Database.seriesPlaceholderModel.getForSeries(req.series.id)
-    if (seriesPlaceholders.isDuplicate(input, existing)) {
+    if (seriesPlaceholders.isDuplicate(input, existing, req.series.name)) {
       return res.status(409).send('A placeholder for this book already exists')
     }
 
@@ -293,7 +294,7 @@ class SeriesController {
 
     const booksInSeries = await getCoveredEntriesForSeries(req)
     const existing = await Database.seriesPlaceholderModel.getForSeries(req.series.id)
-    const suggestions = hardcoverSeries.filterNewProposals(result.proposals, booksInSeries, existing)
+    const suggestions = hardcoverSeries.filterNewProposals(result.proposals, booksInSeries, existing, req.series.name)
 
     res.json({
       suggestions,
@@ -338,7 +339,7 @@ class SeriesController {
       }
       // Compare against what is already accepted in this same batch too,
       // otherwise a duplicated entry in one request would be written twice
-      if (seriesPlaceholders.conflictsWithLibrary(input, booksInSeries) || seriesPlaceholders.isDuplicate(input, existing)) {
+      if (seriesPlaceholders.conflictsWithLibrary(input, booksInSeries, req.series.name) || seriesPlaceholders.isDuplicate(input, existing, req.series.name)) {
         skipped++
         continue
       }
@@ -382,7 +383,7 @@ class SeriesController {
     if (!placeholder) return res.sendStatus(404)
 
     const booksInSeries = await getCoveredEntriesForSeries(req)
-    if (seriesPlaceholders.conflictsWithLibrary({ title: placeholder.title, sequence: placeholder.sequence }, booksInSeries)) {
+    if (seriesPlaceholders.conflictsWithLibrary({ title: placeholder.title, sequence: placeholder.sequence }, booksInSeries, req.series.name)) {
       return res.status(409).send('A book matching this placeholder is already in the library')
     }
 
@@ -541,7 +542,8 @@ class SeriesController {
     const placeholderRows = await Database.seriesPlaceholderModel.getForSeries(req.series.id)
     const placeholders = seriesPlaceholders.filterUnfulfilled(
       placeholderRows.map((p) => p.toJSONForClient()),
-      covered
+      covered,
+      req.series.name
     )
 
     res.json({

@@ -1,16 +1,15 @@
 # Example compose files
 
-One file per instance, for comparing the official release with this fork's two clients.
+One file per instance, for comparing the official release with this fork.
 
 For a fourth, throwaway instance on generated test data (port 13382), see [`test-server/`](../../test-server/README.md).
 
 | File             | Instance                                                          | URL                    | Run from                                                                                 |
 | ---------------- | ----------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------- |
 | `official.yml`   | Official Audiobookshelf 2.38.0 (`ghcr.io/advplyr/audiobookshelf`) | http://localhost:13378 | its own folder: copy it there as `docker-compose.yml`                                    |
-| `fork-vue.yml`   | This fork, Vue client                                             | http://localhost:13380 | the repository: `docker compose -f examples/docker-compose/fork-vue.yml up -d --build`   |
 | `fork-react.yml` | This fork, React client                                           | http://localhost:13381 | the repository: `docker compose -f examples/docker-compose/fork-react.yml up -d --build` |
 
-The two fork files are the same instances as the `fork-vue` and `fork-react` services in the repository's `docker-compose.yml`, sharing its `fork-data` folders. Use either the main file or these, not both at once.
+`fork-react.yml` is the same instance as the `fork-react` service in the repository's `docker-compose.yml`, sharing its `fork-data` folder. Use either the main file or this one, not both at once.
 
 Setup, once:
 
