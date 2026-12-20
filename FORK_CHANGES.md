@@ -524,13 +524,13 @@ Verified in the environment the change was written in: the compose file passes `
 
 ### Auto-update from GHCR, held while busy
 
-Merges to `master` rebuild the fork images in GitHub Actions and push them to GHCR; Watchtower on hpnas pulls them, but a pre-update hook holds the update while the server is working. Full notes and setup: `docs/fork-auto-update.md`.
+Merges to `master` (in either fork repository) rebuild the fork image in GitHub Actions and push it to GHCR; Watchtower on hpnas pulls it, but a pre-update hook holds the update while the server is working. Full notes and setup: `docs/fork-auto-update.md`.
 
-- `.github/workflows/fork-images.yml` (new) — builds `ghcr.io/rusty324/audiobookshelf-fork` (Vue) and `ghcr.io/rusty324/audiobookshelf-fork-react` (React fork's Dockerfile with this repo as `abs-server`), tags `latest` and `sha-...`, pushes with `GITHUB_TOKEN`. Also a reusable workflow: the React fork's `fork-image.yml` calls it to rebuild only the React image.
+- `.github/workflows/fork-images.yml` (new) — builds `ghcr.io/rusty324/audiobookshelf-fork-react` (React fork's Dockerfile with this repo as `abs-server`; the root `Dockerfile` would bundle upstream's pinned client instead), tags `latest` and `sha-<server>-<client>`, pushes with `GITHUB_TOKEN`. Also a reusable workflow: the React fork's `fork-image.yml` calls it on its own merges. Written before the v3 sync with a second, Vue image; reworked for React only before merging.
 - `GET /healthcheck/busy` (`server/utils/busyStatus.js`, new; one route in `server/Server.js`) — loopback-only, answers whether tasks, queued embeds or podcast downloads, backups or recent playback are in progress.
 - `server/managers/BackupManager.js` — `runBackup` counts running backups (`backupsRunning`); the old body is `runBackupUnguarded`. On a sync that changes `runBackup`, keep the wrapper.
 - `server/utils/updateGateCheck.js` (new) — the hook: exit 75 (Watchtower: skip for now) when busy or unsure, 0 when idle or not listening.
-- `docker-compose.auto-update.yml` (new) — same `fork-vue`/`fork-react` services and `fork-data` folders as `docker-compose.yml`, from the GHCR images, plus Watchtower (`nickfedor/watchtower`, the maintained fork) limited to labelled containers.
+- `docker-compose.auto-update.yml` (new) — same `fork-react` service and `fork-data` folder as `docker-compose.yml`, from the GHCR image, plus Watchtower (`nickfedor/watchtower`, the maintained fork) limited to labelled containers.
 
 Verified in the environment the change was written in: unit tests; the built server reports busy during a real m4b encode, a scan, a backup and a playback session, and refuses a non-loopback caller (also through a Docker port mapping); and an end-to-end run with Watchtower 1.25.1 against a local registry: a new image pushed mid-encode was skipped on three checks, then applied once the encode (and the watcher scan it caused) finished, the m4b came out whole, and an unlabelled container was left alone. Not verified there: the GitHub Actions builds themselves (they only run on `master`) and the real images (the Alpine package mirror is blocked there; the test used a stand-in image with the same server code).
 

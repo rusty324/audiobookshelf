@@ -1,10 +1,10 @@
 # Fork auto-update (GHCR + Watchtower)
 
-The two fork instances on hpnas update themselves after a merge to `master`, but never while they are in the middle of something. The official instance (:13378) and the test instance (:13382) are not touched.
+The fork instance on hpnas (:13381, server fork + React fork) updates itself after a merge to `master` in either fork repository, but never while it is in the middle of something. The official instance (:13378) and the test instance (:13382) are not touched.
 
 ```
 merge to master (server or React fork)
-  -> GitHub Actions builds the image(s) and pushes them to GHCR
+  -> GitHub Actions builds the image and pushes it to GHCR
   -> Watchtower on hpnas sees a new digest (checks every 5 minutes)
   -> runs the pre-update hook inside the running container
        server busy -> exit 75 -> Watchtower skips it and asks again next check
@@ -13,10 +13,11 @@ merge to master (server or React fork)
 
 | Instance            | Port  | Image                                        | Rebuilt on                            |
 | ------------------- | ----- | -------------------------------------------- | ------------------------------------- |
-| Fork + Vue client   | 13380 | `ghcr.io/rusty324/audiobookshelf-fork`       | server fork merge                     |
 | Fork + React client | 13381 | `ghcr.io/rusty324/audiobookshelf-fork-react` | server fork merge or React fork merge |
 
-Each image gets `latest` plus a `sha-<commit>` tag (`sha-<server>-<client>` for React) for pinning or rolling back. Merges that only touch tests, docs or Markdown don't rebuild anything.
+The fork is React only since the v3 sync (2026-12-20), so there is no Vue image any more; the `fork-vue` instance on :13380 is retired. The image is built from the React fork's `Dockerfile` with this repository as `abs-server`. This repository's root `Dockerfile` is not used: it bundles upstream's pinned official React client, not the fork's.
+
+The image gets `latest` plus a `sha-<server>-<client>` tag for pinning or rolling back. Merges that only touch tests, docs or Markdown don't rebuild anything.
 
 ## What counts as busy
 
@@ -35,10 +36,10 @@ The hook is `node /app/server/utils/updateGateCheck.js 5`. It exits 75 when busy
 
 ### GitHub
 
-No secrets are needed: both workflows push with the built-in `GITHUB_TOKEN`.
+No secrets are needed: both repositories' workflows push with the built-in `GITHUB_TOKEN`.
 
-1. Merge the server PR first. The React fork's workflow calls this repository's `.github/workflows/fork-images.yml` on `master`, so it must exist there before the React PR merges. The merge itself starts the first build of both images (Actions tab, "Fork images (GHCR)").
-2. When it finishes, open your packages (github.com/rusty324?tab=packages). For **both** `audiobookshelf-fork` and `audiobookshelf-fork-react`: Package settings > Change visibility > **Public**. hpnas can then pull without logging in. (To keep them private instead, see below.)
+1. Merge the server PR first. The React fork's workflow calls this repository's `.github/workflows/fork-images.yml` on `master`, so it must exist there before the React PR merges. The merge itself starts the first build of the image (Actions tab, "Fork images (GHCR)").
+2. When it finishes, open your packages (github.com/rusty324?tab=packages). For `audiobookshelf-fork-react`: Package settings > Change visibility > **Public**. hpnas can then pull without logging in. (To keep them private instead, see below.)
 3. In `audiobookshelf-fork-react`'s Package settings > **Manage Actions access**, add `rusty324/audiobookshelf-client-react` with the **Write** role. Without this, builds started by a React fork merge fail at the push step with a 403.
 4. Merge the React PR.
 5. Only if hpnas is not x86-64: add a repository variable `FORK_IMAGE_PLATFORMS` = `linux/arm64` (Settings > Secrets and variables > Actions > Variables) in **both** repositories. The default builds `linux/amd64` only, which halves build time.
@@ -49,17 +50,17 @@ In the fork checkout that holds `fork-data/` (where you run `docker-compose.yml`
 
 ```sh
 git pull
-# with nothing running in either fork instance (the first switch is not gated):
+# with nothing running in the fork instance (the first switch is not gated):
 docker compose -f docker-compose.auto-update.yml pull
-docker compose -f docker-compose.auto-update.yml up -d
+docker compose -f docker-compose.auto-update.yml up -d --remove-orphans
 ```
 
-Same project, same service names and same `fork-data` folders, so this replaces the locally built containers in place; your `.env` (`AUDIOBOOKS_DIR`, `AUDIOBOOKS_MOUNT`) still applies. From now on use only `docker-compose.auto-update.yml`; running the old file would put the locally built images back.
+Same project, same service name and same `fork-data` folder, so this replaces the locally built container in place. `--remove-orphans` also removes the retired `fork-vue` container if it is still running (its data in `fork-data/vue` is left on disk); your `.env` (`AUDIOBOOKS_DIR`, `AUDIOBOOKS_MOUNT`) still applies. From now on use only `docker-compose.auto-update.yml`; running the old file would put the locally built image back.
 
 Check that the gate answers (container names start with your checkout folder's name):
 
 ```sh
-docker compose -f docker-compose.auto-update.yml exec fork-vue node /app/server/utils/updateGateCheck.js 5
+docker compose -f docker-compose.auto-update.yml exec fork-react node /app/server/utils/updateGateCheck.js 5
 # [update-gate] server idle
 ```
 
@@ -68,8 +69,8 @@ docker compose -f docker-compose.auto-update.yml exec fork-vue node /app/server/
 ## Day to day
 
 - See what Watchtower did: `docker compose -f docker-compose.auto-update.yml logs -f watchtower`. A held update shows as `skipped=1`; the reason (`server busy: 1 running task(s): encode-m4b`) appears only with `WATCHTOWER_DEBUG: 'true'` set.
-- Update now, ignoring the gate: `docker compose -f docker-compose.auto-update.yml pull fork-vue && docker compose -f docker-compose.auto-update.yml up -d fork-vue`
-- Roll back or pin: set the service's image to a `sha-...` tag from the package page and `up -d`. Watchtower then has nothing newer to pull for that tag.
+- Update now, ignoring the gate: `docker compose -f docker-compose.auto-update.yml pull fork-react && docker compose -f docker-compose.auto-update.yml up -d fork-react`
+- Roll back or pin: set `fork-react`'s image to a `sha-...` tag from the package page and `up -d`. Watchtower then has nothing newer to pull for that tag.
 - Stop auto-updating: `docker compose -f docker-compose.auto-update.yml stop watchtower`.
 
 ## Limits

@@ -1,17 +1,16 @@
 ### FORK INSTANCES, AUTO-UPDATED FROM GHCR ###
-# Same two fork instances as docker-compose.yml (same service names, ports and
-# ./fork-data folders), but run from images that GitHub Actions builds on every
-# merge to master, with Watchtower pulling new ones. Full notes:
+# Same fork instance as docker-compose.yml (same service name, port and
+# ./fork-data folder), but run from the image that GitHub Actions builds on every
+# merge to master in either fork repository, with Watchtower pulling new ones. Full notes:
 # docs/fork-auto-update.md
 #
 #   docker compose -f docker-compose.auto-update.yml up -d
 #
 #   Official (untouched, its own compose)  http://<host>:13378
-#   Fork, Vue client                       http://<host>:13380   service: fork-vue
 #   Fork, React client                     http://<host>:13381   service: fork-react
 #
 # Run from the repository root, so it shares docker-compose.yml's project name:
-# "up" then replaces the locally built fork containers in place. Use one file or
+# "up" then replaces the locally built fork container in place. Use one file or
 # the other, not both.
 #
 # Updates are held while the server is busy: before stopping a container,
@@ -35,22 +34,10 @@ x-fork-labels: &fork-labels
   com.centurylinklabs.watchtower.lifecycle.pre-update-timeout: '1'
 
 services:
-  fork-vue:
-    <<: *fork-common
-    image: ghcr.io/rusty324/audiobookshelf-fork:latest
-    # To pin or roll back: use a sha-<commit> tag from the package page instead of latest
-    ports:
-      - 13380:80
-    volumes:
-      - ${AUDIOBOOKS_DIR:-/mnt/media/audiobooks}:${AUDIOBOOKS_MOUNT:-/audiobooks}:ro
-      # - /mnt/media/podcasts:/podcasts:ro
-      - ./fork-data/vue/config:/config
-      - ./fork-data/vue/metadata:/metadata
-    labels: *fork-labels
-
   fork-react:
     <<: *fork-common
     image: ghcr.io/rusty324/audiobookshelf-fork-react:latest
+    # To pin or roll back: use a sha-<server>-<client> tag from the package page instead of latest
     ports:
       - 13381:80
     volumes:
@@ -66,7 +53,7 @@ services:
     restart: unless-stopped
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      # Only if the GHCR packages are private: `docker login ghcr.io` on the host
+      # Only if the GHCR package is private: `docker login ghcr.io` on the host
       # first (PAT with read:packages), then mount its credentials:
       # - ~/.docker/config.json:/config.json:ro
     environment:
