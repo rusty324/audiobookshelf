@@ -2,6 +2,8 @@
 
 One file per instance, for comparing the official release with this fork.
 
+For a fourth, throwaway instance on generated test data (port 13382), see [`test-server/`](../../test-server/README.md).
+
 | File             | Instance                                                          | URL                    | Run from                                                                                 |
 | ---------------- | ----------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------- |
 | `official.yml`   | Official Audiobookshelf 2.38.0 (`ghcr.io/advplyr/audiobookshelf`) | http://localhost:13378 | its own folder: copy it there as `docker-compose.yml`                                    |
