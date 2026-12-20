@@ -524,6 +524,18 @@ Upstream syncs may conflict on these `uses:` lines if upstream bumps them differ
 
 Verified in the environment the change was written in: the compose file passes `docker compose config` with both services; the seed script was run against a scratch instance (copy is byte-identical, cache and logs skipped, overwrite and wrong-folder guards work) and the fork server booted on the seeded copy with every item present; `docker buildx build --check` fetches the React repo from its GitHub URL and parses its Dockerfile without warnings; and the Dockerfile's server compile stage builds against this repo (`npm ci` plus `build:server`), with the fork's models, providers and scanner exclusion present in the compiled output. Not verified there, because the egress proxy blocks the hosts involved: the Alpine package step (`dl-cdn.alpinelinux.org`) and the React dependency install (`foliate-js` from `codeload.github.com`). **The first full build happens on your machine.**
 
+### Auto-update from GHCR, held while busy
+
+Merges to `master` (in either fork repository) rebuild the fork image in GitHub Actions and push it to GHCR; Watchtower on hpnas pulls it, but a pre-update hook holds the update while the server is working. Full notes and setup: `docs/fork-auto-update.md`.
+
+- `.github/workflows/fork-images.yml` (new) — builds `ghcr.io/rusty324/audiobookshelf-fork-react` (React fork's Dockerfile with this repo as `abs-server`; the root `Dockerfile` would bundle upstream's pinned client instead), tags `latest` and `sha-<server>-<client>`, pushes with `GITHUB_TOKEN`. Also a reusable workflow: the React fork's `fork-image.yml` calls it on its own merges. Written before the v3 sync with a second, Vue image; reworked for React only before merging.
+- `GET /healthcheck/busy` (`server/utils/busyStatus.js`, new; one route in `server/Server.js`) — loopback-only, answers whether tasks, queued embeds or podcast downloads, backups or recent playback are in progress.
+- `server/managers/BackupManager.js` — `runBackup` counts running backups (`backupsRunning`); the old body is `runBackupUnguarded`. On a sync that changes `runBackup`, keep the wrapper.
+- `server/utils/updateGateCheck.js` (new) — the hook: exit 75 (Watchtower: skip for now) when busy or unsure, 0 when idle or not listening.
+- `docker-compose.auto-update.yml` (new) — same `fork-react` service and `fork-data` folder as `docker-compose.yml`, from the GHCR image, plus Watchtower (`nickfedor/watchtower`, the maintained fork) limited to labelled containers.
+
+Verified in the environment the change was written in: unit tests; the built server reports busy during a real m4b encode, a scan, a backup and a playback session, and refuses a non-loopback caller (also through a Docker port mapping); and an end-to-end run with Watchtower 1.25.1 against a local registry: a new image pushed mid-encode was skipped on three checks, then applied once the encode (and the watcher scan it caused) finished, the m4b came out whole, and an unlabelled container was left alone. Not verified there: the GitHub Actions builds themselves (they only run on `master`) and the real images (the Alpine package mirror is blocked there; the test used a stand-in image with the same server code).
+
 ### Dependency security fixes + Dependabot (PR #10 — `7a532f0`)
 
 Applied after the v2.36.0 sync, which had raised runtime criticals from 1 to 3.
