@@ -185,7 +185,6 @@ class ApiKeyController {
     if (!apiKey) {
       return res.sendStatus(404)
     }
-    // Only root user can delete root user API keys
     if (apiKey.user?.type === 'root' && !req.user.isRoot) {
       Logger.warn(`[ApiKeyController] delete: Root user API key cannot be deleted by non-root user`)
       return res.sendStatus(403)
