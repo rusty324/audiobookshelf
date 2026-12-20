@@ -118,8 +118,8 @@ Admin-only, per-item action that moves a book's files into a canonical `[author]
 - `client/components/cards/LazyBookCard.vue`, `client/components/modals/item/tabs/Tools.vue` — UI entry points.
 - `client/strings/en-us.json` — organize button/label/confirm/toast strings.
 - `test/server/utils/fileUtils.test.js` — unit tests for the two helpers.
-- **React port (2026-12-20, React PR REACT_PR):** "Organize into folders" in the item more-menu (book cards and the item page, next to Re-Scan), admin and books only, behind a confirm. `organizeLibraryItemAction` returns the server's refusal as `{ error }` so its reason shows in production. The Vue entry points above are gone.
-- **Fix (server PR SERVER_PR):** a single-file book whose target folder already existed (e.g. a second copy of a book already organized) had its file moved into that folder, so one library item ended up owning both books' files and two items shared one path. `organize()` now answers 409 when a single-file item's target folder exists. Regression test in `test/server/controllers/ForkFixes.test.js`.
+- **React port (2026-12-20, React PR #39):** "Organize into folders" in the item more-menu (book cards and the item page, next to Re-Scan), admin and books only, behind a confirm. `organizeLibraryItemAction` returns the server's refusal as `{ error }` so its reason shows in production. The Vue entry points above are gone.
+- **Fix (server PR #69):** a single-file book whose target folder already existed (e.g. a second copy of a book already organized) had its file moved into that folder, so one library item ended up owning both books' files and two items shared one path. `organize()` now answers 409 when a single-file item's target folder exists. Regression test in `test/server/controllers/ForkFixes.test.js`.
 
 ### Series reorder buttons (PR #4 — `78444b1`)
 
@@ -698,7 +698,7 @@ PASS  series reorder (3, middle swap)
 | **Series placeholders**               | ✅ **Ported** — React PR #6 (`8ccd4254`)                                                                                            |
 | **Anthology stories**                 | ✅ **Built React-first** — React PR #8 (`cff321d`), then ported back to Vue in PR #29 (`50f16c9`)                                   |
 | **Set chapter start from the player** | ✅ **Both clients** — built in Vue and React together (server PR and React PR, 2026-11-30)                                          |
-| **Organize into folders** (UI)        | ✅ **Ported** — React PR REACT_PR (2026-12-20), after the Vue UI was deleted in the v3 sync                                         |
+| **Organize into folders** (UI)        | ✅ **Ported** — React PR #39 (2026-12-20), after the Vue UI was deleted in the v3 sync                                              |
 | Four one-line Vue bug fixes           | No action needed — they fix Vue code the rewrite does not carry over.                                                               |
 | `client/.eslintrc.js`                 | Obsolete; the React repo has its own `eslint.config.js`.                                                                            |
 | `client/strings/en-us.json`           | Keys re-added per feature; the React client has its own `src/locales/en-us.json` (types derive from it, so new keys are type-safe). |
