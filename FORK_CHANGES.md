@@ -649,6 +649,14 @@ Applied after the v2.36.0 sync, which had raised runtime criticals from 1 to 3.
 - `CoverManager.getCoverDirectory` — a promoted placeholder has no folder (`path` is null); with "store covers with item" on, it returned that null. Falls back to the metadata directory.
 - `ApiRouter.handleDeleteLibraryItem` — also deletes the item's listening-log rows, which have no foreign key to the item and were left behind.
 
+### Duplicate items when a full scan and the watcher overlap (PR #74)
+
+A book added (uploaded or copied in) while a full library scan was running could get **two library items pointing at the same folder**. The full scan lists the folders, then compares them with the items in the database and creates the rest. A watcher scan that creates the same item in between is not seen, and vice versa. With a large library the window is the whole length of the scan.
+
+- `server/scanner/LibraryScanner.js` — a full scan and a watcher scan never run on the same library at once. Watcher updates for a library being fully scanned are queued and run when the full scan ends (`scanNextPendingFileUpdates`); a full scan that starts during a watcher scan waits for it (`filesChangedScanPromise`). The watcher body moved to `scanFileUpdates`, and `scanFilesChanged` now resets its "scanning" flag in a `finally`: before, one throwing watcher scan left every later file change queued until a restart.
+- Regression tests: `test/server/scanner/LibraryScanner.test.js` (both orders of overlap, the held-back queue draining, recovery after a failure). Without the fix the first two produce 5 items for 3 books.
+- Not caused by this bug, but the same symptom: on 2026-12-20, three uploads each appeared twice because the **official container was running again next to the fork, on the same config and media**, so both servers' watchers added every new book. Keep the official service out of `docker compose up -d` (for example `profiles: ["official"]`).
+
 ---
 
 ## 4. Pending and deferred
