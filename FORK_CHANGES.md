@@ -493,7 +493,7 @@ The series page shows the series name at the top and a toggle between four order
 - React: `SeriesReadingOrderHeader.tsx`, `SeriesReadingOrderEditModal.tsx` (new); `SeriesClient.tsx`; `SeriesReadingOrder.tsx` (now takes its entries from the page instead of fetching them); `BookshelfClient.tsx` gained a `header` slot, with shelf visibility offset by the header's height.
 - Tests: `test/server/utils/seriesReadingOrders.test.js`, `test/server/controllers/SeriesReadingOrder.test.js` (grid sort and endpoints against an in-memory database). Checked in Chromium (phone and desktop sizes) against a scratch server: each toggle reorders the grid, a saved chronological order survives a reload, and clearing it returns to series order.
 
-### Box sets (stories whose entries are whole books)
+### Box sets (PR #71; React PR #41)
 
 A box set (books 1-3 of a series sold as one audiobook) is split with the **same machinery as anthology stories**: each contained book is a chapter range with its own series and position, so the box set shows up as books 1, 2 and 3 on the series page. The difference from an anthology is a stored **kind**, which changes wording and one rule:
 
