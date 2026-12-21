@@ -579,6 +579,14 @@ Merges to `master` (in either fork repository) rebuild the fork image in GitHub 
 
 Verified in the environment the change was written in: unit tests; the built server reports busy during a real m4b encode, a scan, a backup and a playback session, and refuses a non-loopback caller (also through a Docker port mapping); and an end-to-end run with Watchtower 1.25.1 against a local registry: a new image pushed mid-encode was skipped on three checks, then applied once the encode (and the watcher scan it caused) finished, the m4b came out whole, and an unlabelled container was left alone. Not verified there: the GitHub Actions builds themselves (they only run on `master`) and the real images (the Alpine package mirror is blocked there; the test used a stand-in image with the same server code).
 
+### Fork history tab in the changelog (React client)
+
+The changelog (click the version number) has two tabs: **Release notes** (upstream's releases, as before) and **Fork history**: the fork's own changes in the running image, newest first, one line per merged PR (date, short hash linking to the commit, PR title, PR link), with upstream syncs shown as "Synced with upstream". Server and web client are listed separately.
+
+- **Data is baked in at image build time, not fetched from GitHub at runtime.** `scripts/generate-fork-history.js` (new; tests in `test/server/scripts/generateForkHistory.test.js`) walks each repo's first-parent `master` history minus upstream `master` (fetched in the workflow), and also stops at the first PR merged from another owner's branch, because the React client's pre-2026-10 history is upstream's rewritten history that no upstream ref holds anymore. `fork-images.yml` checks both repos out with full commit history (`filter: tree:0`), runs the script and passes the JSON as the `fork-history` build context.
+- **React client:** its `Dockerfile` has a `fork-history` stage (an empty list for local builds) that the workflow's build context replaces; the file lands in `public/fork-history.json` in the final stage only, so a new history doesn't invalidate the cached client build. `ChangelogModal.tsx` now uses `TabbedModal` (new optional `tabClassName` prop); `ForkHistoryPanel.tsx` and `src/lib/forkHistory.ts` are new; 7 `en-us` strings.
+- **Trade-offs:** the list matches the running image exactly and works offline, with no API rate limits or token. It only updates when an image is built: `fork-images.yml` runs on server code changes and React client merges, so a docs-only server merge (e.g. FORK_CHANGES) shows up with the next build. A local `docker compose` build or `npm run dev` shows "no fork history".
+
 ### Dependency security fixes + Dependabot (PR #10 — `7a532f0`)
 
 Applied after the v2.36.0 sync, which had raised runtime criticals from 1 to 3.
