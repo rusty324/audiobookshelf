@@ -506,6 +506,17 @@ A box set (books 1-3 of a series sold as one audiobook) is split with the **same
 - **Story author and narrator** (anthologies and box sets alike): each story can have its own author and narrator, free text, stored in a new `anthologyStoryCredits` table (one row per story with its own credits, deleted with the story; a table for the same `sync()` reason). Empty means "same as the book", resolved when shown, so a story follows later edits to its book's credits. The editor shows the book's values as placeholders; the item page table and the series reading order show only a story's own credits. Series defaults the other way: a new story is pre-filled with the book's series (or the previous story's), since a story's series drives the reading order and is stored as a link.
 - Known limitations: a box set's books take the box set's published year in Published order; the split tool's presets still say "story".
 
+### Series name editable in its chip (React PR; React only)
+
+The pencil on a **Series** chip in the book editor used to edit only the sequence: the name was shown as a fixed prefix, so the only way to fix a series name was to remove the chip and add it again. Now the whole chip text is editable as `Name #sequence`. A chip that was just added still asks only for its sequence, as before.
+
+- **Saving splits at the last `#`.** Text with no `#`, or nothing before it, is all name and no sequence.
+- **A changed name is a different series.** If it matches a known series in the library (case-insensitive), the chip takes that series' id and spelling; otherwise it becomes a new one. While typing, a native suggestion list offers the library's series names with the typed sequence kept.
+- **Server unchanged.** `Book.updateSeriesFromRequest` already works by name: a renamed chip unlinks this book from the old series and links it to the named one (found or created), so other books in the old series are not touched, and an old series left with no books is removed as before. It does not rename the series itself; that stays on the series page. A change of case only is treated as the same series, so it changes nothing.
+- The same component is used by the batch editor and the match screen, so their series chips gain the same editing.
+- React: `src/components/ui/TwoStageMultiSelect.tsx` (`splitFullText`, rename handling), `MultiSelect.tsx` and `Pill.tsx` (optional edit suggestions as a `<datalist>`, its dropdown arrow hidden). Test: `cypress/tests/components/ui/TwoStageMultiSelect.cy.tsx`.
+- Verified in Chromium against a scratch server at 1280px and iPhone 13 mini (375px): renaming "The Expanse #1" to a new name moved only that book to a new series; renaming it back with different case put it back in "The Expanse" with the stored spelling, and the empty series was removed.
+
 ## 2. Tooling and infrastructure
 
 ### Throwaway test instance (`test-server/`)
