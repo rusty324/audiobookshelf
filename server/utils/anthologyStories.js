@@ -87,6 +87,37 @@ function sanitizeStories(rawStories, { duration } = {}) {
 }
 
 /**
+ * What a book's stories are: stories of an anthology, or whole books of a
+ * box set. The same data either way; the kind changes wording, and a box set
+ * is left out of the reading order of a series its books are placed in.
+ */
+const StoryKinds = ['anthology', 'boxSet']
+
+/**
+ * @param {any} rawKind - missing means anthology, as before box sets existed
+ * @returns {'anthology'|'boxSet'|null} null when the value is not a kind
+ */
+function sanitizeKind(rawKind) {
+  if (rawKind === undefined || rawKind === null || rawKind === '') return 'anthology'
+  return StoryKinds.includes(rawKind) ? rawKind : null
+}
+
+/**
+ * Drop box sets from a series' book list where their own books are placed
+ * in the series: books 1, 2 and 3 stand in for "Books 1-3", and listing both
+ * would put the same audio in the reading order twice.
+ *
+ * @param {{ libraryItemId: string }[]} books
+ * @param {{ libraryItemId: string, kind?: string }[]} stories
+ * @returns {{ libraryItemId: string }[]}
+ */
+function withoutBoxSetsCoveredByStories(books, stories) {
+  const boxSetItemIds = new Set(stories.filter((s) => s.kind === 'boxSet').map((s) => s.libraryItemId))
+  if (!boxSetItemIds.size) return books
+  return books.filter((b) => !boxSetItemIds.has(b.libraryItemId))
+}
+
+/**
  * Merge a series' books, anthology stories and missing-book placeholders into
  * one list in reading order.
  *
@@ -133,7 +164,10 @@ module.exports = {
   MaxTitleLength,
   MaxSequenceLength,
   TimeToleranceSeconds,
+  StoryKinds,
   sanitizeStories,
+  sanitizeKind,
+  withoutBoxSetsCoveredByStories,
   buildReadingOrder,
   storiesAsCoveredEntries
 }

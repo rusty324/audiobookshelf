@@ -1450,8 +1450,10 @@ class LibraryItemController {
     if (!req.libraryItem.isBook) {
       return res.status(400).send('Only books can have anthology stories')
     }
-    const stories = await Database.anthologyStoryModel.getForBook(req.libraryItem.media.id)
-    res.json({ stories: stories.map((s) => s.toJSONForClient()) })
+    const bookId = req.libraryItem.media.id
+    const stories = await Database.anthologyStoryModel.getForBook(bookId)
+    const kind = stories.length && (await Database.boxSetModel.isBoxSet(bookId)) ? 'boxSet' : 'anthology'
+    res.json({ stories: stories.map((s) => s.toJSONForClient()), kind })
   }
 
   /**
@@ -1567,6 +1569,9 @@ class LibraryItemController {
    * editor works on the whole list anyway. An empty list stops the book being
    * an anthology.
    *
+   * `kind` is 'anthology' (the default) or 'boxSet', for a book whose stories
+   * are whole books. It changes only wording and the series reading order.
+   *
    * PATCH rather than PUT on purpose: LibraryItemController.middleware checks
    * canUpdate only for PATCH and POST.
    *
@@ -1585,6 +1590,11 @@ class LibraryItemController {
     if (result.error) {
       return res.status(400).send(result.error)
     }
+    const kind = anthologyStories.sanitizeKind(req.body?.kind)
+    if (!kind) {
+      return res.status(400).send(`kind must be one of ${anthologyStories.StoryKinds.join(', ')}`)
+    }
+    const isBoxSet = kind === 'boxSet' && result.stories.length > 0
 
     const libraryId = req.libraryItem.libraryId
     const bookId = req.libraryItem.media.id
@@ -1625,6 +1635,10 @@ class LibraryItemController {
           { transaction }
         )
       }
+      await Database.boxSetModel.destroy({ where: { bookId }, transaction })
+      if (isBoxSet) {
+        await Database.boxSetModel.create({ bookId }, { transaction })
+      }
       await transaction.commit()
     } catch (error) {
       await transaction.rollback()
@@ -1632,13 +1646,13 @@ class LibraryItemController {
       return res.status(500).send('Failed to save anthology stories')
     }
 
-    Logger.info(`[LibraryItemController] Saved ${result.stories.length} anthology stories for "${req.libraryItem.media.title}"`)
+    Logger.info(`[LibraryItemController] Saved ${result.stories.length} ${isBoxSet ? 'box set books' : 'anthology stories'} for "${req.libraryItem.media.title}"`)
 
     const keptSeriesIds = new Set(seriesIdByName.values())
     await this.checkRemoveEmptySeries(previousSeriesIds.filter((id) => !keptSeriesIds.has(id)))
 
     const stories = await Database.anthologyStoryModel.getForBook(bookId)
-    res.json({ stories: stories.map((s) => s.toJSONForClient()) })
+    res.json({ stories: stories.map((s) => s.toJSONForClient()), kind: isBoxSet ? 'boxSet' : 'anthology' })
   }
 
   async middleware(req, res, next) {

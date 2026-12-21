@@ -493,6 +493,17 @@ The series page shows the series name at the top and a toggle between four order
 - React: `SeriesReadingOrderHeader.tsx`, `SeriesReadingOrderEditModal.tsx` (new); `SeriesClient.tsx`; `SeriesReadingOrder.tsx` (now takes its entries from the page instead of fetching them); `BookshelfClient.tsx` gained a `header` slot, with shelf visibility offset by the header's height.
 - Tests: `test/server/utils/seriesReadingOrders.test.js`, `test/server/controllers/SeriesReadingOrder.test.js` (grid sort and endpoints against an in-memory database). Checked in Chromium (phone and desktop sizes) against a scratch server: each toggle reorders the grid, a saved chronological order survives a reload, and clearing it returns to series order.
 
+### Box sets (stories whose entries are whole books)
+
+A box set (books 1-3 of a series sold as one audiobook) is split with the **same machinery as anthology stories**: each contained book is a chapter range with its own series and position, so the box set shows up as books 1, 2 and 3 on the series page. The difference from an anthology is a stored **kind**, which changes wording and one rule:
+
+- **Storage is a new `boxSets` table**, one row (`bookId`) per box set, cascade-deleted with the book. A row means box set, no row means anthology, so existing anthologies need no change. A table rather than a column for the same reason as `anthologyStories` (`sync()` creates tables, never columns). Saving an empty story list removes the row.
+- `GET/PATCH /api/items/:id/stories` return `kind: 'anthology'|'boxSet'`; PATCH takes an optional `kind` (missing means anthology, anything else is a 400). Story entries in `GET /api/series/:id/reading-order` carry `kind` too.
+- **Reading order:** a box set whose own books are placed in a series is left out of that series' reading order list, since its books stand in for it there. It stays in the book grid. An anthology that is itself in a series is still listed, as before.
+- React: the editor's "This book is an anthology" checkbox became a "This book is" dropdown (a single book / an anthology / a box set) with box-set help text. In box-set mode "Add book" pre-fills the box set's own series and counts on from its sequence (`1-3` gives 1, then 2, 3). The item page table is headed "Books in this box set", and the series reading order labels entries "Box set" / "In box set X".
+- Server: `server/models/BoxSet.js` (new), `server/utils/anthologyStories.js` (`sanitizeKind`, `withoutBoxSetsCoveredByStories`), `LibraryItemController`, `SeriesController`, `Database.js`. React: `AnthologyStoriesEditModalBody.tsx`, `AnthologyStoriesTable.tsx`, `SeriesReadingOrder.tsx`, `SeriesReadingOrderEditModal.tsx`, `anthologyStoryActions.ts`, `types/api.ts`, `en-us.json`.
+- Known limitations: a box set's books take the box set's published year in Published order; the split tool's presets still say "story".
+
 ## 2. Tooling and infrastructure
 
 ### Throwaway test instance (`test-server/`)
