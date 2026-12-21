@@ -638,7 +638,7 @@ Applied after the v2.36.0 sync, which had raised runtime criticals from 1 to 3.
 - `CoverManager.getCoverDirectory` — a promoted placeholder has no folder (`path` is null); with "store covers with item" on, it returned that null. Falls back to the metadata directory.
 - `ApiRouter.handleDeleteLibraryItem` — also deletes the item's listening-log rows, which have no foreign key to the item and were left behind.
 
-### Duplicate items when a full scan and the watcher overlap (PR #TBD)
+### Duplicate items when a full scan and the watcher overlap (PR #74)
 
 A book added (uploaded or copied in) while a full library scan was running could get **two library items pointing at the same folder**. The full scan lists the folders, then compares them with the items in the database and creates the rest. A watcher scan that creates the same item in between is not seen, and vice versa. With a large library the window is the whole length of the scan.
 
