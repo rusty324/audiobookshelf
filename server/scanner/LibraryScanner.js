@@ -23,6 +23,8 @@ class LibraryScanner {
     this.librariesScanning = []
 
     this.scanningFilesChanged = false
+    /** @type {Promise<void>|null} - settles when the running watcher scan finishes */
+    this.filesChangedScanPromise = null
     /** @type {[import('../Watcher').PendingFileUpdate[], Task][]} */
     this.pendingFileUpdatesToScan = []
   }
@@ -71,6 +73,16 @@ class LibraryScanner {
     libraryScan.setData(library)
     libraryScan.verbose = true
     this.librariesScanning.push(libraryScan.libraryId)
+
+    // A full scan and a watcher scan must not run on the same library at once:
+    // each decides "new item" from what was in the database when it started, so
+    // a book added while both run gets two library items. Watcher updates that
+    // arrive from now on are queued (see scanFilesChanged); wait out one that is
+    // already running.
+    if (this.filesChangedScanPromise) {
+      Logger.info(`[LibraryScanner] Waiting for the running watcher scan to finish before scanning "${library.name}"`)
+      await this.filesChangedScanPromise
+    }
 
     const taskData = {
       libraryId: library.id,
@@ -134,6 +146,9 @@ class LibraryScanner {
     TaskManager.taskFinished(task)
 
     libraryScan.saveLog()
+
+    // Run watcher updates that were held back while this library was scanning
+    this.scanNextPendingFileUpdates()
   }
 
   /**
@@ -392,8 +407,47 @@ class LibraryScanner {
       Logger.debug(`[LibraryScanner] Already scanning files from watcher - file updates pushed to queue (size ${this.pendingFileUpdatesToScan.length})`)
       return
     }
+    // Hold back updates for a library that is being fully scanned; the full scan runs them when it ends
+    const libraryIdScanning = fileUpdates.map((fu) => fu.libraryId).find((libraryId) => this.isLibraryScanning(libraryId))
+    if (libraryIdScanning) {
+      this.pendingFileUpdatesToScan.push([fileUpdates, pendingTask])
+      Logger.debug(`[LibraryScanner] Library "${libraryIdScanning}" is being scanned - file updates pushed to queue (size ${this.pendingFileUpdatesToScan.length})`)
+      return
+    }
     this.scanningFilesChanged = true
+    let resolveScan
+    this.filesChangedScanPromise = new Promise((resolve) => (resolveScan = resolve))
+    try {
+      await this.scanFileUpdates(fileUpdates, pendingTask)
+    } finally {
+      // Reset even when the scan throws, or every later watcher update would queue forever
+      this.scanningFilesChanged = false
+      this.filesChangedScanPromise = null
+      resolveScan()
+    }
 
+    this.scanNextPendingFileUpdates()
+  }
+
+  /**
+   * Start the next queued watcher update whose library is not being fully scanned
+   */
+  scanNextPendingFileUpdates() {
+    if (this.scanningFilesChanged) return
+    const index = this.pendingFileUpdatesToScan.findIndex(([fileUpdates]) => !fileUpdates.some((fu) => this.isLibraryScanning(fu.libraryId)))
+    if (index < 0) return
+    const [next] = this.pendingFileUpdatesToScan.splice(index, 1)
+    Logger.debug(`[LibraryScanner] Scanning queued file updates (${this.pendingFileUpdatesToScan.length} left in queue)`)
+    this.scanFilesChanged(...next).catch((error) => {
+      Logger.error(`[LibraryScanner] Error scanning queued file changes`, error)
+    })
+  }
+
+  /**
+   * @param {import('../Watcher').PendingFileUpdate[]} fileUpdates
+   * @param {Task} pendingTask
+   */
+  async scanFileUpdates(fileUpdates, pendingTask) {
     const results = {
       added: 0,
       updated: 0,
@@ -466,15 +520,6 @@ class LibraryScanner {
     }
     pendingTask.setFinished(null, true)
     TaskManager.taskFinished(pendingTask)
-
-    this.scanningFilesChanged = false
-
-    if (this.pendingFileUpdatesToScan.length) {
-      Logger.debug(`[LibraryScanner] File updates finished scanning with more updates in queue (${this.pendingFileUpdatesToScan.length})`)
-      this.scanFilesChanged(...this.pendingFileUpdatesToScan.shift()).catch((error) => {
-        Logger.error(`[LibraryScanner] Error scanning queued file changes`, error)
-      })
-    }
   }
 
   /**
