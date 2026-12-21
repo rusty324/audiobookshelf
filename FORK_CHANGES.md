@@ -376,6 +376,7 @@ The reverse of the M4B encoder. A new tool, "Split into Smaller Files", sits nex
   - `src/components/widgets/audiobook-tools/SplitAudiobookPanel.tsx`, the `split` tool in `useAudiobookTools`
   - server actions in `toolsActions.ts`
   - the download proxy `src/app/internal-api/tools/splits/[splitId]/download/route.ts`
+  - a **Split into Smaller Files** entry in the item ⋮ menu's Tools submenu (`useMediaCardActions.ts`, added 2026-12-21), next to Make M4B and Embed Metadata, admin only and shown for books with audio. It opens the tools page at `?tool=split`; the panel there explains when a book can't be split.
 - **Not supported:** books made of several files, or MP3s, would need re-encoding. The tool explains why instead of offering the split.
 
 Verified with 33 planner and README tests and full runs through the API and both clients. In Vue (desktop) and React (emulated iPhone 13), the preview, a split, the download and delete each worked. A size split with a 1.5 MB limit kept every part under it, the parts decoded to the book's length within 0.2 s, and covers and chapters were checked in each file. A credits-style book split by chapter produced Prologue (with credits and dedication), Chapter 1 (with "Part One"), Chapter 2, Chapter 3 (with "Part Two") and Epilogue (with acknowledgments and credits). Cancel, delete, a second split next to the first, 7-day expiry, non-admin 403 and refusing an MP3 book were also checked. A three-story anthology test book was split two ways:
