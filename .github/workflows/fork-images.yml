@@ -26,6 +26,7 @@ on:
       - package.json
       - package-lock.json
       - tsconfig.server.json
+      - scripts/generate-fork-history.js
       - .github/workflows/fork-images.yml
   workflow_dispatch:
   workflow_call:
@@ -56,6 +57,9 @@ jobs:
           repository: ${{ env.SERVER_REPO }}
           ref: ${{ github.repository == env.SERVER_REPO && github.sha || 'master' }}
           path: server
+          # Full commit history (no trees or blobs beyond HEAD) for the fork history file
+          fetch-depth: 0
+          filter: tree:0
 
       - name: Check out React client
         uses: actions/checkout@v5
@@ -63,6 +67,20 @@ jobs:
           repository: ${{ env.CLIENT_REPO }}
           ref: ${{ github.repository == env.CLIENT_REPO && github.sha || 'master' }}
           path: client-react
+          fetch-depth: 0
+          filter: tree:0
+
+      # The "Fork history" tab of the client's changelog. Built here and shipped in the image, so it
+      # lists exactly what this image contains and needs no GitHub access at runtime. It goes in as
+      # its own build context (see the fork-history stage of the client Dockerfile), so a new file
+      # does not invalidate the cached client build.
+      - name: Fork history
+        run: |
+          git -C server fetch --no-tags --filter=tree:0 https://github.com/advplyr/audiobookshelf master:refs/upstream/master
+          git -C client-react fetch --no-tags --filter=tree:0 https://github.com/audiobookshelf/audiobookshelf-client-react master:refs/upstream/master
+          node server/scripts/generate-fork-history.js --out fork-history/fork-history.json \
+            --repo "server|${{ env.SERVER_REPO }}|server|refs/upstream/master" \
+            --repo "client|${{ env.CLIENT_REPO }}|client-react|refs/upstream/master"
 
       - name: Shas
         id: sha
@@ -106,6 +124,7 @@ jobs:
           build-contexts: |
             abs-client=client-react
             abs-server=server
+            fork-history=fork-history
           platforms: ${{ env.PLATFORMS }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
