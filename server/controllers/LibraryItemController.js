@@ -1616,14 +1616,18 @@ class LibraryItemController {
     }
 
     // Series the old stories used, so any left holding nothing can be removed
-    const previousStories = await Database.anthologyStoryModel.findAll({ where: { bookId }, attributes: ['seriesId'] })
+    const previousStories = await Database.anthologyStoryModel.findAll({ where: { bookId }, attributes: ['id', 'seriesId'] })
     const previousSeriesIds = [...new Set(previousStories.map((s) => s.seriesId).filter(Boolean))]
 
     const transaction = await Database.sequelize.transaction()
     try {
+      // Explicitly, rather than trusting the foreign key cascade on a bulk destroy
+      if (previousStories.length) {
+        await Database.anthologyStoryCreditModel.destroy({ where: { anthologyStoryId: previousStories.map((s) => s.id) }, transaction })
+      }
       await Database.anthologyStoryModel.destroy({ where: { bookId }, transaction })
       if (result.stories.length) {
-        await Database.anthologyStoryModel.bulkCreate(
+        const created = await Database.anthologyStoryModel.bulkCreate(
           result.stories.map((story) => ({
             bookId,
             seriesId: story.seriesName ? seriesIdByName.get(story.seriesName.toLowerCase()) : null,
@@ -1634,6 +1638,12 @@ class LibraryItemController {
           })),
           { transaction }
         )
+        const credits = result.stories
+          .map((story, index) => ({ anthologyStoryId: created[index].id, author: story.author || null, narrator: story.narrator || null }))
+          .filter((credit) => credit.author || credit.narrator)
+        if (credits.length) {
+          await Database.anthologyStoryCreditModel.bulkCreate(credits, { transaction })
+        }
       }
       await Database.boxSetModel.destroy({ where: { bookId }, transaction })
       if (isBoxSet) {

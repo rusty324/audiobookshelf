@@ -48,7 +48,10 @@ class AnthologyStory extends Model {
   static getForBook(bookId) {
     return this.findAll({
       where: { bookId },
-      include: { model: this.sequelize.models.series, attributes: ['id', 'name'] },
+      include: [
+        { model: this.sequelize.models.series, attributes: ['id', 'name'] },
+        { model: this.sequelize.models.anthologyStoryCredit, as: 'credit', attributes: ['author', 'narrator'] }
+      ],
       order: [['startTime', 'ASC']]
     })
   }
@@ -61,6 +64,9 @@ class AnthologyStory extends Model {
       startTime: this.startTime,
       endTime: this.endTime,
       sequence: this.sequence || '',
+      // Empty means the same as the book
+      author: this.credit?.author || '',
+      narrator: this.credit?.narrator || '',
       series: this.series ? { id: this.series.id, name: this.series.name } : null
     }
   }

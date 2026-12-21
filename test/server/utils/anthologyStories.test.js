@@ -143,6 +143,26 @@ describe('anthologyStories', () => {
     })
   })
 
+  describe('story credits', () => {
+    it('keeps an own author and narrator, trimmed', () => {
+      const { stories } = sanitizeStories([story({ author: '  Ben Aaronovitch ', narrator: 'Kobna Holdbrook-Smith' })])
+      expect(stories[0].author).to.equal('Ben Aaronovitch')
+      expect(stories[0].narrator).to.equal('Kobna Holdbrook-Smith')
+    })
+
+    it('treats missing or non-string credits as the same as the book', () => {
+      const { stories } = sanitizeStories([story(), story({ startTime: 600, endTime: 900, author: 5, narrator: null })])
+      expect(stories.map((s) => [s.author, s.narrator])).to.deep.equal([
+        ['', ''],
+        ['', '']
+      ])
+    })
+
+    it('refuses an overlong author', () => {
+      expect(sanitizeStories([story({ author: 'x'.repeat(501) })]).error).to.match(/author is too long/)
+    })
+  })
+
   describe('sanitizeKind', () => {
     it('defaults to anthology when no kind is sent, as before box sets existed', () => {
       expect(sanitizeKind(undefined)).to.equal('anthology')

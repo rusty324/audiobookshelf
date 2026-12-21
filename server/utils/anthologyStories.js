@@ -18,6 +18,7 @@ const MaxStoriesPerBook = 200
 const MaxTitleLength = 500
 const MaxSeriesNameLength = 500
 const MaxSequenceLength = 50
+const MaxCreditLength = 500
 
 /**
  * Tolerance, in seconds, for a story ending slightly past the book's duration
@@ -34,7 +35,7 @@ const TimeToleranceSeconds = 0.5
  *
  * @param {any} rawStories
  * @param {{ duration?: number }} [options] - the book's duration, when known
- * @returns {{ stories: { title: string, startTime: number, endTime: number, seriesName: string|null, sequence: string }[] } | { error: string }}
+ * @returns {{ stories: { title: string, startTime: number, endTime: number, seriesName: string|null, sequence: string, author: string, narrator: string }[] } | { error: string }}
  */
 function sanitizeStories(rawStories, { duration } = {}) {
   if (!Array.isArray(rawStories)) return { error: 'stories must be an array' }
@@ -67,12 +68,20 @@ function sanitizeStories(rawStories, { duration } = {}) {
     // A position means nothing without a series to be a position in
     if (sequence && !seriesName) return { error: `${label} has a sequence but no series` }
 
+    // Empty means the same as the book
+    const author = typeof raw.author === 'string' ? raw.author.trim() : ''
+    if (author.length > MaxCreditLength) return { error: `${label} author is too long` }
+    const narrator = typeof raw.narrator === 'string' ? raw.narrator.trim() : ''
+    if (narrator.length > MaxCreditLength) return { error: `${label} narrator is too long` }
+
     stories.push({
       title,
       startTime,
       endTime: hasDuration ? Math.min(endTime, duration) : endTime,
       seriesName: seriesName || null,
-      sequence
+      sequence,
+      author,
+      narrator
     })
   }
 
