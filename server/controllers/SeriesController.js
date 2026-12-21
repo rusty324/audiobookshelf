@@ -58,16 +58,22 @@ function getBooksInSeriesForMatching(req) {
  * stories are placed in.
  *
  * @param {SeriesControllerRequest} req
- * @returns {Promise<{ id: string, title: string, sequence: string, startTime: number, endTime: number, libraryItemId: string, bookTitle: string }[]>}
+ * @returns {Promise<{ id: string, title: string, sequence: string, startTime: number, endTime: number, libraryItemId: string, bookTitle: string, kind: 'anthology'|'boxSet', author: string, narrator: string }[]>}
  */
 async function getAccessibleStoriesForSeries(req) {
   const stories = await Database.anthologyStoryModel.findAll({
     where: { seriesId: req.series.id },
-    include: {
-      model: Database.bookModel,
-      attributes: ['id', 'title', 'explicit', 'tags', 'publishedYear', 'publishedDate'],
-      include: { model: Database.libraryItemModel, attributes: ['id', 'libraryId'] }
-    }
+    include: [
+      { model: Database.anthologyStoryCreditModel, as: 'credit', attributes: ['author', 'narrator'] },
+      {
+        model: Database.bookModel,
+        attributes: ['id', 'title', 'explicit', 'tags', 'publishedYear', 'publishedDate'],
+        include: [
+          { model: Database.libraryItemModel, attributes: ['id', 'libraryId'] },
+          { model: Database.boxSetModel, attributes: ['bookId'] }
+        ]
+      }
+    ]
   })
   return stories
     .filter((story) => {
@@ -84,6 +90,11 @@ async function getAccessibleStoriesForSeries(req) {
       endTime: story.endTime,
       libraryItemId: story.book.libraryItem.id,
       bookTitle: story.book.title,
+      // A box set's stories are whole books
+      kind: story.book.boxSet ? 'boxSet' : 'anthology',
+      // The story's own credits; empty means the same as its book
+      author: story.credit?.author || '',
+      narrator: story.credit?.narrator || '',
       // The anthology's, used for publication order
       publishedYear: story.book.publishedYear || null,
       publishedDate: story.book.publishedDate || null
@@ -561,7 +572,7 @@ class SeriesController {
     const storedRows = await Database.seriesReadingOrderModel.getForSeries(req.series.id)
     const stored = Object.fromEntries(storedRows.map((row) => [row.orderType, row.entries]))
 
-    let entries = anthologyStories.buildReadingOrder({ books, stories, placeholders })
+    let entries = anthologyStories.buildReadingOrder({ books: anthologyStories.withoutBoxSetsCoveredByStories(books, stories), stories, placeholders })
     if (order === 'publication') {
       entries = seriesReadingOrders.sortByPublication(entries)
     } else if (seriesReadingOrders.isStoredOrderType(order) && stored[order]) {

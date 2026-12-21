@@ -1,7 +1,7 @@
 const chai = require('chai')
 const expect = chai.expect
 
-const { sanitizeStories, buildReadingOrder, storiesAsCoveredEntries, MaxStoriesPerBook } = require('../../../server/utils/anthologyStories')
+const { sanitizeStories, sanitizeKind, withoutBoxSetsCoveredByStories, buildReadingOrder, storiesAsCoveredEntries, MaxStoriesPerBook } = require('../../../server/utils/anthologyStories')
 
 const story = (overrides = {}) => ({
   title: 'The Home Crowd Advantage',
@@ -140,6 +140,66 @@ describe('anthologyStories', () => {
 
     it('tolerates bad input', () => {
       expect(storiesAsCoveredEntries(null)).to.deep.equal([])
+    })
+  })
+
+  describe('story credits', () => {
+    it('keeps an own author and narrator, trimmed', () => {
+      const { stories } = sanitizeStories([story({ author: '  Ben Aaronovitch ', narrator: 'Kobna Holdbrook-Smith' })])
+      expect(stories[0].author).to.equal('Ben Aaronovitch')
+      expect(stories[0].narrator).to.equal('Kobna Holdbrook-Smith')
+    })
+
+    it('treats missing or non-string credits as the same as the book', () => {
+      const { stories } = sanitizeStories([story(), story({ startTime: 600, endTime: 900, author: 5, narrator: null })])
+      expect(stories.map((s) => [s.author, s.narrator])).to.deep.equal([
+        ['', ''],
+        ['', '']
+      ])
+    })
+
+    it('refuses an overlong author', () => {
+      expect(sanitizeStories([story({ author: 'x'.repeat(501) })]).error).to.match(/author is too long/)
+    })
+  })
+
+  describe('sanitizeKind', () => {
+    it('defaults to anthology when no kind is sent, as before box sets existed', () => {
+      expect(sanitizeKind(undefined)).to.equal('anthology')
+      expect(sanitizeKind(null)).to.equal('anthology')
+      expect(sanitizeKind('')).to.equal('anthology')
+    })
+
+    it('accepts both kinds', () => {
+      expect(sanitizeKind('anthology')).to.equal('anthology')
+      expect(sanitizeKind('boxSet')).to.equal('boxSet')
+    })
+
+    it('refuses anything else', () => {
+      expect(sanitizeKind('omnibus')).to.be.null
+      expect(sanitizeKind(1)).to.be.null
+      expect(sanitizeKind({})).to.be.null
+    })
+  })
+
+  describe('withoutBoxSetsCoveredByStories', () => {
+    const books = [
+      { libraryItemId: 'boxset', title: 'Books 1-3', sequence: '1-3' },
+      { libraryItemId: 'book4', title: 'Book 4', sequence: '4' }
+    ]
+
+    it('drops a box set whose own books are placed in the series', () => {
+      const stories = [1, 2, 3].map((n) => ({ libraryItemId: 'boxset', title: `Book ${n}`, sequence: String(n), kind: 'boxSet' }))
+      expect(withoutBoxSetsCoveredByStories(books, stories).map((b) => b.libraryItemId)).to.deep.equal(['book4'])
+    })
+
+    it('keeps an anthology that is itself in the series its stories are placed in', () => {
+      const stories = [{ libraryItemId: 'boxset', title: 'Story', sequence: '2.5', kind: 'anthology' }]
+      expect(withoutBoxSetsCoveredByStories(books, stories)).to.deep.equal(books)
+    })
+
+    it('keeps everything when there are no stories', () => {
+      expect(withoutBoxSetsCoveredByStories(books, [])).to.deep.equal(books)
     })
   })
 })

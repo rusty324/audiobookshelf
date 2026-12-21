@@ -18,6 +18,7 @@ const MaxStoriesPerBook = 200
 const MaxTitleLength = 500
 const MaxSeriesNameLength = 500
 const MaxSequenceLength = 50
+const MaxCreditLength = 500
 
 /**
  * Tolerance, in seconds, for a story ending slightly past the book's duration
@@ -34,7 +35,7 @@ const TimeToleranceSeconds = 0.5
  *
  * @param {any} rawStories
  * @param {{ duration?: number }} [options] - the book's duration, when known
- * @returns {{ stories: { title: string, startTime: number, endTime: number, seriesName: string|null, sequence: string }[] } | { error: string }}
+ * @returns {{ stories: { title: string, startTime: number, endTime: number, seriesName: string|null, sequence: string, author: string, narrator: string }[] } | { error: string }}
  */
 function sanitizeStories(rawStories, { duration } = {}) {
   if (!Array.isArray(rawStories)) return { error: 'stories must be an array' }
@@ -67,12 +68,20 @@ function sanitizeStories(rawStories, { duration } = {}) {
     // A position means nothing without a series to be a position in
     if (sequence && !seriesName) return { error: `${label} has a sequence but no series` }
 
+    // Empty means the same as the book
+    const author = typeof raw.author === 'string' ? raw.author.trim() : ''
+    if (author.length > MaxCreditLength) return { error: `${label} author is too long` }
+    const narrator = typeof raw.narrator === 'string' ? raw.narrator.trim() : ''
+    if (narrator.length > MaxCreditLength) return { error: `${label} narrator is too long` }
+
     stories.push({
       title,
       startTime,
       endTime: hasDuration ? Math.min(endTime, duration) : endTime,
       seriesName: seriesName || null,
-      sequence
+      sequence,
+      author,
+      narrator
     })
   }
 
@@ -84,6 +93,37 @@ function sanitizeStories(rawStories, { duration } = {}) {
   }
 
   return { stories }
+}
+
+/**
+ * What a book's stories are: stories of an anthology, or whole books of a
+ * box set. The same data either way; the kind changes wording, and a box set
+ * is left out of the reading order of a series its books are placed in.
+ */
+const StoryKinds = ['anthology', 'boxSet']
+
+/**
+ * @param {any} rawKind - missing means anthology, as before box sets existed
+ * @returns {'anthology'|'boxSet'|null} null when the value is not a kind
+ */
+function sanitizeKind(rawKind) {
+  if (rawKind === undefined || rawKind === null || rawKind === '') return 'anthology'
+  return StoryKinds.includes(rawKind) ? rawKind : null
+}
+
+/**
+ * Drop box sets from a series' book list where their own books are placed
+ * in the series: books 1, 2 and 3 stand in for "Books 1-3", and listing both
+ * would put the same audio in the reading order twice.
+ *
+ * @param {{ libraryItemId: string }[]} books
+ * @param {{ libraryItemId: string, kind?: string }[]} stories
+ * @returns {{ libraryItemId: string }[]}
+ */
+function withoutBoxSetsCoveredByStories(books, stories) {
+  const boxSetItemIds = new Set(stories.filter((s) => s.kind === 'boxSet').map((s) => s.libraryItemId))
+  if (!boxSetItemIds.size) return books
+  return books.filter((b) => !boxSetItemIds.has(b.libraryItemId))
 }
 
 /**
@@ -133,7 +173,10 @@ module.exports = {
   MaxTitleLength,
   MaxSequenceLength,
   TimeToleranceSeconds,
+  StoryKinds,
   sanitizeStories,
+  sanitizeKind,
+  withoutBoxSetsCoveredByStories,
   buildReadingOrder,
   storiesAsCoveredEntries
 }
