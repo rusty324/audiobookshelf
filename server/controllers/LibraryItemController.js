@@ -464,8 +464,8 @@ class LibraryItemController {
 
     const options = {
       format: format || (reqSupportsWebp(req) ? 'webp' : 'jpeg'),
-      height: clampPositiveInt(height ? parseInt(height) : null, 4096),
-      width: clampPositiveInt(width ? parseInt(width) : null, 4096)
+      height: clampPositiveInt(height, 4096),
+      width: clampPositiveInt(width, 4096)
     }
     return CacheManager.handleCoverCache(res, libraryItemId, options)
   }
@@ -818,6 +818,10 @@ class LibraryItemController {
       return res.sendStatus(400)
     }
 
+    if (!ensureUserCanAccessLibraryItemsForBatch(req, res, libraryItems)) {
+      return
+    }
+
     res.sendStatus(200)
 
     const reqBodyOptions = req.body.options || {}
@@ -869,10 +873,18 @@ class LibraryItemController {
       where: {
         id: req.body.libraryItemIds
       },
-      attributes: ['id', 'libraryId', 'isFile']
+      attributes: ['id', 'mediaId', 'libraryId', 'isFile', 'mediaType'],
+      include: [
+        { model: Database.bookModel, attributes: ['id', 'explicit', 'tags'] },
+        { model: Database.podcastModel, attributes: ['id', 'explicit', 'tags'] }
+      ]
     })
     if (!libraryItems?.length) {
       return res.sendStatus(400)
+    }
+
+    if (!ensureUserCanAccessLibraryItemsForBatch(req, res, libraryItems)) {
+      return
     }
 
     res.sendStatus(200)
