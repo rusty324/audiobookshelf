@@ -1,0 +1,79 @@
+# The fork's own checks: everything upstream's test workflows do, in one job, once per change.
+#
+# GitHub stops Actions on forks that use it heavily. Upstream's workflows run on both `push` and
+# `pull_request`, so each commit on a PR branch was tested twice. With this file in place, turn off
+# upstream's versions in the Actions tab (see "One CI workflow for the fork" in FORK_CHANGES.md)
+# instead of editing or deleting their files, which would conflict on every sync.
+name: Fork CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same PR or branch replaces the run in progress
+concurrency:
+  group: fork-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Lint, test and boot
+    if: ${{ github.repository == 'rusty324/audiobookshelf' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      # From upstream's unit-tests.yml
+      - name: Install libnusqlite3
+        run: |
+          curl -fsSL -o /tmp/libnusqlite3.zip "https://github.com/mikiher/nunicode-sqlite/releases/download/v1.2/libnusqlite3-linux-x64.zip"
+          unzip -o /tmp/libnusqlite3.zip -d /tmp/nusqlite3
+          echo "NUSQLITE3_PATH=/tmp/nusqlite3/libnusqlite3.so" >> "$GITHUB_ENV"
+          rm /tmp/libnusqlite3.zip
+
+      - name: Lint
+        run: npm run lint
+
+      # Also compiles the server into dist-server, which the binary below is built from
+      - name: Unit tests
+        run: npm test
+
+      # From upstream's lint-openapi.yml
+      - name: Lint API docs
+        run: |
+          npm install -g @redocly/cli@latest
+          redocly lint docs/root.yaml --format=github-actions
+          redocly lint docs/openapi.json --format=github-actions
+
+      # From upstream's integration-test.yml: package the server and check that it starts
+      - name: Build binary
+        run: |
+          npm install -g @yao-pkg/pkg
+          npm prune --omit=dev
+          pkg --config package.json -t node24-linux-x64 -o dist/pkg/audiobookshelf dist-server/index.js
+
+      - name: Fetch the React client runtime
+        run: node scripts/fetch-client-react-runtime.js --out dist/pkg/client-react
+
+      - name: Start the server and check that it answers
+        run: |
+          REACT_CLIENT_PATH="$PWD/dist/pkg/client-react" ./dist/pkg/audiobookshelf &
+          curl -sf --retry 30 --retry-delay 2 --retry-connrefused http://127.0.0.1:3333/healthcheck

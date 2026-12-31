@@ -552,7 +552,7 @@ Upstream has Prettier (formatting) but no ESLint (correctness). This fork adds b
 
 - `.eslintrc.js` (new) — server, Node/CommonJS, `eslint:recommended` + `plugin:promise/recommended`.
 - `client/.eslintrc.js` (new) — Nuxt 2/Vue 2, `eslint:recommended` + `plugin:vue/essential`.
-- `.github/workflows/lint.yml` (new) — CI job that fails on errors.
+- `.github/workflows/lint.yml` — CI job that failed on errors; since replaced by `fork-ci.yml` (see "One CI workflow for the fork").
 - `package.json`, `client/package.json` — `lint` / `lint:fix` scripts and ESLint devDependencies.
 
 Configs keep high-value bug rules as **errors** and downgrade pre-existing stylistic noise to **warnings** (162 server + 84 client) so the gate is meaningful without a full-codebase rewrite.
@@ -579,6 +579,16 @@ Every workflow run warned that its actions targeted Node 20, which GitHub now fo
 **Still on Node 20**, with no Node 24 release to move to: `audiobookshelf/audiobookshelf-i18n-updater@v1.3.0` (upstream's action) and `gcampbell-msft/fixed-pending-release` (pinned to a commit). The Docker, CodeQL, i18n and release workflows only run on tags, schedules or manual dispatch, so their first such run is the first real test of the new majors.
 
 Upstream syncs may conflict on these `uses:` lines if upstream bumps them differently; take whichever major is newer.
+
+### One CI workflow for the fork
+
+GitHub turned Actions off on this fork "due to the scale of GitHub Actions usage" (banner on the Actions tab, 2026-12-31). It publishes no threshold, so this lowers usage but does not guarantee that it stops. Since 2026-12-01, 150 of 467 workflow and commit pairs had run twice, once for the push and once for the PR.
+
+- `.github/workflows/fork-ci.yml` (new) — one job per PR push and per code merge to `master`: lint, unit tests, API docs lint, and packaging and starting the server. A newer push cancels the older run.
+- `.github/workflows/lint.yml` (fork-only) — removed; it repeated the lint in upstream's `unit-tests.yml`.
+- **Turned off in the Actions tab, not in the files**, so syncs don't conflict: Run Unit Tests, Integration Test, API linting, and Build and Push Docker Image (always skipped on the fork). CodeQL, Fork images (GHCR) and the rest stay on.
+- **On a sync:** if upstream changes `unit-tests.yml`, `integration-test.yml` or `lint-openapi.yml`, copy the change into `fork-ci.yml`. A new upstream test workflow starts out enabled.
+- **If a new PR gets no checks**, look for the banner on the Actions tab and re-enable there. Missed runs are not replayed, so update the PR branch afterwards.
 
 ### Docker Compose builds locally (PR #3 — `7d1a62b`)
 
