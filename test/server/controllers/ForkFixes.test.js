@@ -1,6 +1,8 @@
 const { expect } = require('chai')
 const { Sequelize } = require('sequelize')
 const sinon = require('sinon')
+const os = require('os')
+const Path = require('path')
 
 const Database = require('../../../server/Database')
 const ApiRouter = require('../../../server/routers/ApiRouter')
@@ -14,6 +16,7 @@ const Watcher = require('../../../server/Watcher')
 const Auth = require('../../../server/Auth')
 const Logger = require('../../../server/Logger')
 const fs = require('../../../server/libs/fsExtra')
+const fileUtils = require('../../../server/utils/fileUtils')
 
 /** A response double that records what the handler sent. */
 function fakeRes() {
@@ -124,6 +127,82 @@ describe('Fork fixes', () => {
       sinon.stub(fs, 'readdir').resolves(['something'])
     })
 
+    describe('a book whose folder is the author folder', () => {
+      let root
+      const organize = async (libraryFiles, reqProps = {}) => {
+        const req = organizeReq({ path: `${root}/An Author`, ...reqProps })
+        req.libraryItem.libraryFiles = libraryFiles.map((f) => ({ metadata: { path: `${root}/An Author/${f}` } }))
+        const res = fakeRes()
+        await LibraryItemController.organize.bind(apiRouter)(req, res)
+        return res
+      }
+      const write = async (...files) => {
+        for (const f of files) {
+          const path = `${root}/An Author/${f}`
+          await fs.ensureDir(Path.dirname(path))
+          await fs.writeFile(path, f)
+        }
+      }
+      const filesNow = async () => (await fileUtils.recurseFiles(`${root}/An Author`)).map((f) => f.path).sort()
+
+      beforeEach(async () => {
+        // These use real files
+        for (const method of ['pathExists', 'move', 'ensureDir', 'readdir']) fs[method].restore()
+        root = fileUtils.filePathToPOSIX(await fs.mkdtemp(Path.join(os.tmpdir(), 'abs-organize-')))
+        await folder.update({ path: root })
+        sinon.stub(LibraryItemScanner, 'scanLibraryItem').resolves(3)
+        sinon.stub(Database.libraryItemModel, 'getExpandedById').resolves(null)
+        sinon.stub(Database, 'resetLibraryIssuesFilterData').resolves()
+      })
+
+      afterEach(() => fs.remove(root))
+
+      it('moves its files into the title folder and rescans it there', async () => {
+        await write('book.m4b', 'cover.jpg', 'Disc 1/a.mp3')
+        const res = await organize(['book.m4b', 'cover.jpg', 'Disc 1/a.mp3'])
+        expect(res.statusCode).to.equal(200)
+        expect(await filesNow()).to.deep.equal(['The Book/Disc 1/a.mp3', 'The Book/book.m4b', 'The Book/cover.jpg'])
+        expect(await fs.pathExists(`${root}/An Author/Disc 1`)).to.be.false
+        expect(LibraryItemScanner.scanLibraryItem.firstCall.args[1]).to.include({ path: `${root}/An Author/The Book`, relPath: 'An Author/The Book' })
+        expect(Watcher.removeIgnoreDir.callCount).to.equal(2)
+      })
+
+      it("leaves another library item's files alone, even if this item lists them", async () => {
+        await write('book.m4b', 'Other Book/other.m4b', 'Other Book/cover.jpg')
+        await Database.libraryItemModel.create({ path: `${root}/An Author/Other Book`, libraryId: library.id, libraryFolderId: folder.id, libraryFiles: [] })
+        const res = await organize(['book.m4b', 'Other Book/other.m4b', 'Other Book/cover.jpg'])
+        expect(res.statusCode).to.equal(200)
+        expect(await filesNow()).to.deep.equal(['Other Book/cover.jpg', 'Other Book/other.m4b', 'The Book/book.m4b'])
+      })
+
+      it('refuses when a subfolder may be another book', async () => {
+        await write('book.m4b', 'Other Book/other.m4b')
+        const res = await organize(['book.m4b', 'Other Book/other.m4b'])
+        expect(res.statusCode).to.equal(409)
+        expect(res.body).to.include('Other Book')
+        expect(await filesNow()).to.deep.equal(['Other Book/other.m4b', 'book.m4b'])
+        expect(Watcher.addIgnoreDir.called).to.be.false
+      })
+
+      it('refuses when a media file the library does not know would be left behind', async () => {
+        await write('book.m4b', 'new.m4b')
+        const res = await organize(['book.m4b'])
+        expect(res.statusCode).to.equal(409)
+        expect(await filesNow()).to.deep.equal(['book.m4b', 'new.m4b'])
+      })
+
+      it('puts files back when one fails to move', async () => {
+        await write('a.mp3', 'b.mp3')
+        const realMove = fs.move
+        sinon.stub(fs, 'move').callsFake((from, to, opts) => (from.endsWith('/b.mp3') ? Promise.reject(new Error('disk full')) : realMove(from, to, opts)))
+        const res = await organize(['a.mp3', 'b.mp3'])
+        expect(res.statusCode).to.equal(500)
+        expect(await filesNow()).to.deep.equal(['a.mp3', 'b.mp3'])
+        expect(await fs.pathExists(`${root}/An Author/The Book`)).to.be.false
+        expect(LibraryItemScanner.scanLibraryItem.called).to.be.false
+      })
+    })
+
     it('refuses an item whose title cannot name a folder, without moving anything', async () => {
       for (const title of ['', '   ']) {
         const res = fakeRes()
@@ -131,15 +210,6 @@ describe('Fork fixes', () => {
         expect(res.statusCode, `title "${title}"`).to.equal(400)
       }
       expect(fs.move.called).to.be.false
-    })
-
-    it('refuses to move a book into its own folder', async () => {
-      // The book currently IS the author folder
-      const res = fakeRes()
-      await LibraryItemController.organize.bind(apiRouter)(organizeReq({ path: '/lib/An Author' }), res)
-      expect(res.statusCode).to.equal(409)
-      expect(fs.move.called).to.be.false
-      expect(Watcher.addIgnoreDir.called).to.be.false
     })
 
     it('refuses to move a single-file book into a folder that already exists', async () => {

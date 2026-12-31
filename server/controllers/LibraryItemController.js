@@ -15,6 +15,7 @@ const { ScanResult, AudioMimeType } = require('../utils/constants')
 const anthologyStories = require('../utils/anthologyStories')
 const chapterShift = require('../utils/chapterShift')
 const { getAudioMimeTypeFromExtname, encodeUriPath, filePathToPOSIX, isSameOrSubPath, sanitizeFilename, buildBookOrganizeRelParts } = require('../utils/fileUtils')
+const { planMoveIntoSubfolder, moveFiles } = require('../utils/organizeFiles')
 const Watcher = require('../Watcher')
 const LibraryItemScanner = require('../scanner/LibraryItemScanner')
 const AudioFileScanner = require('../scanner/AudioFileScanner')
@@ -1001,11 +1002,25 @@ class LibraryItemController {
       return res.status(409).send('A folder already exists at the target location')
     }
 
-    // A book that currently IS the author (or series) folder would be moved
-    // into itself, which the filesystem refuses with an unhelpful error
+    // A book that currently IS the author (or series) folder can't have that folder
+    // moved into itself: move the book's own files into the new folder instead
+    let fileMoves = null
     if (!isFile && isSameOrSubPath(oldPath, newPath)) {
-      Logger.error(`[LibraryItemController] organize: Target "${newPath}" is inside the item's current folder "${oldPath}"`)
-      return res.status(409).send("The target folder is inside this item's current folder. Move its files into a folder of their own first")
+      const otherItems = await Database.libraryItemModel.findAll({
+        attributes: ['id', 'path'],
+        where: { libraryId: req.libraryItem.libraryId }
+      })
+      const plan = await planMoveIntoSubfolder({
+        oldPath,
+        newPath,
+        itemFilePaths: req.libraryItem.libraryFiles.map((lf) => lf.metadata.path),
+        otherItemPaths: otherItems.filter((li) => li.id !== req.libraryItem.id && li.path).map((li) => li.path)
+      })
+      if (plan.error) {
+        Logger.error(`[LibraryItemController] organize: Can't move "${oldPath}" into "${newPath}": ${plan.error}`)
+        return res.status(409).send(plan.error)
+      }
+      fileMoves = plan.moves
     }
 
     const oldParentDir = filePathToPOSIX(Path.dirname(oldPath))
@@ -1017,11 +1032,14 @@ class LibraryItemController {
       if (isFile) {
         await fs.ensureDir(newPath)
         await fs.move(oldPath, destFilePath, { overwrite: false })
+      } else if (fileMoves) {
+        await moveFiles(fileMoves)
       } else {
         await fs.move(oldPath, newPath, { overwrite: false })
       }
     } catch (error) {
       Logger.error(`[LibraryItemController] organize: Failed to move files for "${book.title}"`, error)
+      if (fileMoves) await removeEmptyParentDirs(newPath, oldPath)
       Watcher.removeIgnoreDir(oldPath)
       Watcher.removeIgnoreDir(newPath)
       return res.status(500).send('Failed to move files')
@@ -1035,7 +1053,14 @@ class LibraryItemController {
     let libraryItem = null
     try {
       // Best-effort cleanup of now-empty old parent directories (never above the library folder)
-      await removeEmptyParentDirs(oldParentDir, folderPath)
+      if (fileMoves) {
+        // Emptied disc folders; the old folder itself now holds the new one
+        for (const { from } of fileMoves) {
+          await removeEmptyParentDirs(filePathToPOSIX(Path.dirname(from)), oldPath)
+        }
+      } else {
+        await removeEmptyParentDirs(oldParentDir, folderPath)
+      }
 
       // Re-sync the database record and all file/media paths from the new location
       result = await LibraryItemScanner.scanLibraryItem(req.libraryItem.id, {
