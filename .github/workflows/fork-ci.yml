@@ -17,15 +17,18 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same PR or branch replaces the run in progress
+# A newer push to a PR replaces its run in progress. Not on master: a merge would cancel the run of a
+# sync pushed just before it.
 concurrency:
   group: fork-ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
     name: Lint, test and boot
-    if: ${{ github.repository == 'rusty324/audiobookshelf' }}
+    # Skips a push that merges one of the fork's own PRs, because this already ran on the PR. Direct
+    # pushes to master, such as Sync fork, still run.
+    if: ${{ github.repository == 'rusty324/audiobookshelf' && (github.event_name != 'push' || !(startsWith(github.event.head_commit.message, 'Merge pull request') && contains(github.event.head_commit.message, ' from rusty324/'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
