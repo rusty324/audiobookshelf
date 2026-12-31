@@ -580,15 +580,16 @@ Every workflow run warned that its actions targeted Node 20, which GitHub now fo
 
 Upstream syncs may conflict on these `uses:` lines if upstream bumps them differently; take whichever major is newer.
 
-### One CI workflow for the fork
+### One CI workflow for the fork (PR #77)
 
 GitHub turned Actions off on this fork "due to the scale of GitHub Actions usage" (banner on the Actions tab, 2026-12-31). It publishes no threshold, so this lowers usage but does not guarantee that it stops. Since 2026-12-01, 150 of 467 workflow and commit pairs had run twice, once for the push and once for the PR.
 
-- `.github/workflows/fork-ci.yml` (new) — one job per PR push and per code merge to `master`: lint, unit tests, API docs lint, and packaging and starting the server. A newer push cancels the older run.
+- `.github/workflows/fork-ci.yml` (new) — one job per PR push and per direct code push to `master` (Sync fork): lint, unit tests, API docs lint, and packaging and starting the server. A newer push to a PR cancels the older run.
+- **PR merges skip the tests on `master`**, here and in the React fork's `ci.yml`, because they ran on the PR. For 21 of the 28 React PRs merged in 2026-12 the merged code was identical to the PR's. The cost: two PRs that pass separately but break together go unnoticed until the next PR or sync, so update a PR's branch first if `master` has moved in the same area. The React `ci.yml` is an upstream file, so expect small conflicts in its `if:` lines on a sync.
 - `.github/workflows/lint.yml` (fork-only) — removed; it repeated the lint in upstream's `unit-tests.yml`.
 - **Turned off in the Actions tab, not in the files**, so syncs don't conflict: Run Unit Tests, Integration Test, API linting, and Build and Push Docker Image (always skipped on the fork). CodeQL, Fork images (GHCR) and the rest stay on.
 - **On a sync:** if upstream changes `unit-tests.yml`, `integration-test.yml` or `lint-openapi.yml`, copy the change into `fork-ci.yml`. A new upstream test workflow starts out enabled.
-- **If a new PR gets no checks**, look for the banner on the Actions tab and re-enable there. Missed runs are not replayed, so update the PR branch afterwards.
+- **If a new PR gets no checks**, look at the Actions tab while signed in. Re-enable there if it offers a button. "GitHub Actions is currently disabled for this repository" needs a GitHub Support ticket; repository settings don't lift it. Missed runs are not replayed, so update the PR branch afterwards. While only the server repository is locked, running **Fork image (GHCR)** by hand in the React fork still builds the image from both `master` branches.
 
 ### Docker Compose builds locally (PR #3 — `7d1a62b`)
 
