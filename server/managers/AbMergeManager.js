@@ -9,7 +9,7 @@ const SocketAuthority = require('../SocketAuthority')
 const { isWritable, copyToExisting } = require('../utils/fileUtils')
 const TrackProgressMonitor = require('../objects/TrackProgressMonitor')
 const { verifyMergedFile, measureAudioFiles, remapChaptersToTracks } = require('../utils/m4bVerification')
-const { buildM4bFilename, getAvailableFilepath } = require('../utils/m4bFilename')
+const { getM4bBookName, buildM4bFilename, getAvailableFilepath } = require('../utils/m4bFilename')
 
 /**
  * @typedef AbMergeEncodeOptions
@@ -59,13 +59,11 @@ class AbMergeManager {
   async startAudiobookMerge(userId, libraryItem, options = {}) {
     const task = new Task()
 
-    // Only used when the book has no usable title
+    // Only used when the book has no usable name
     const fallbackName = libraryItem.isFile ? Path.basename(libraryItem.path, Path.extname(libraryItem.path)) : Path.basename(libraryItem.path)
-    const targetFilename = buildM4bFilename(
-      libraryItem.media.title,
-      libraryItem.media.authors?.map((au) => au.name),
-      fallbackName
-    )
+    const authorNames = libraryItem.media.authors?.map((au) => au.name) || []
+    const bookName = getM4bBookName({ path: libraryItem.path, isFile: libraryItem.isFile, title: libraryItem.media.title, authorNames })
+    const targetFilename = buildM4bFilename(bookName, authorNames, fallbackName)
     const itemCachePath = Path.join(this.itemsCacheDir, libraryItem.id)
     const tempFilepath = Path.join(itemCachePath, targetFilename)
     const ffmetadataPath = Path.join(itemCachePath, 'ffmetadata.txt')

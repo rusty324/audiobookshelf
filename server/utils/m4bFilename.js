@@ -8,8 +8,8 @@ const MAX_CHARS = 100
 // Most filesystems allow 255 bytes per name, and one character can take 4 bytes.
 // Leaves room for the " (2)", ".tmp" and ".backup" variants
 const MAX_BYTES = 230
-// When the authors alone are too long, keep at least this much of the title
-const MIN_TITLE_CHARS = 40
+// When the authors alone are too long, keep at least this much of the book's name
+const MIN_NAME_CHARS = 40
 
 /**
  * Cut a string to a number of characters and UTF-8 bytes without splitting a character
@@ -46,25 +46,40 @@ function cleanPart(str) {
 }
 
 /**
- * Filename for an encoded book: "<title>_<first author>_<second author>.m4b"
- * Missing authors are left out. Long names are cropped, the title first.
+ * What an encoded book is called in its filename: the name of its folder. The
+ * title is used when no folder is the book's own, which is a loose file in the
+ * library folder or a book sitting directly in its author's folder.
  *
- * @param {string} title
- * @param {string[]} [authorNames]
- * @param {string} [fallbackName] used when nothing is left of the title
+ * @param {{ path:string, isFile:boolean, title:string, authorNames?:string[] }} book path is the library item's
  * @returns {string}
  */
-function buildM4bFilename(title, authorNames = [], fallbackName = 'Audiobook') {
+function getM4bBookName({ path, isFile, title, authorNames = [] }) {
+  if (isFile) return title
+  const folderName = Path.basename(path)
+  const isAuthorFolder = [...authorNames, authorNames.join(', ')].some((name) => cleanPart(name).toLowerCase() === cleanPart(folderName).toLowerCase())
+  return isAuthorFolder ? title : folderName
+}
+
+/**
+ * Filename for an encoded book: "<book name>_<first author>_<second author>.m4b"
+ * Missing authors are left out. Long names are cropped, the book name first.
+ *
+ * @param {string} bookName see getM4bBookName
+ * @param {string[]} [authorNames]
+ * @param {string} [fallbackName] used when nothing is left of the book name
+ * @returns {string}
+ */
+function buildM4bFilename(bookName, authorNames = [], fallbackName = 'Audiobook') {
   const authors = authorNames.slice(0, 2).map(cleanPart).filter(Boolean)
   const authorSuffix = authors.map((name) => `_${name}`).join('')
-  const cleanTitle = cleanPart(title) || cleanPart(fallbackName) || 'Audiobook'
+  const cleanName = cleanPart(bookName) || cleanPart(fallbackName) || 'Audiobook'
 
   const maxChars = MAX_CHARS - EXT.length
   const maxBytes = MAX_BYTES - EXT.length
-  const titleChars = Math.max(MIN_TITLE_CHARS, maxChars - [...authorSuffix].length)
-  const titleBytes = Math.max(MIN_TITLE_CHARS, maxBytes - Buffer.byteLength(authorSuffix))
+  const nameChars = Math.max(MIN_NAME_CHARS, maxChars - [...authorSuffix].length)
+  const nameBytes = Math.max(MIN_NAME_CHARS, maxBytes - Buffer.byteLength(authorSuffix))
 
-  return crop(crop(cleanTitle, titleChars, titleBytes) + authorSuffix, maxChars, maxBytes) + EXT
+  return crop(crop(cleanName, nameChars, nameBytes) + authorSuffix, maxChars, maxBytes) + EXT
 }
 
 /**
@@ -85,4 +100,4 @@ async function getAvailableFilepath(dir, filename, replaceablePath) {
   return filepath
 }
 
-module.exports = { buildM4bFilename, getAvailableFilepath }
+module.exports = { getM4bBookName, buildM4bFilename, getAvailableFilepath }

@@ -3,9 +3,31 @@ const Path = require('path')
 const os = require('os')
 const fs = require('fs')
 
-const { buildM4bFilename, getAvailableFilepath } = require('../../../server/utils/m4bFilename')
+const { getM4bBookName, buildM4bFilename, getAvailableFilepath } = require('../../../server/utils/m4bFilename')
 
 describe('m4bFilename', () => {
+  describe('getM4bBookName', () => {
+    const book = { path: '/audiobooks/Brandon Sanderson/Mistborn/Book 01 - The Final Empire', isFile: false, title: 'Mistborn: The Final Empire', authorNames: ['Brandon Sanderson'] }
+
+    it("uses the name of the book's folder", () => {
+      expect(getM4bBookName(book)).to.equal('Book 01 - The Final Empire')
+      expect(buildM4bFilename(getM4bBookName(book), book.authorNames)).to.equal('Book 01 - The Final Empire_Brandon Sanderson.m4b')
+    })
+
+    it('uses the title for a loose file in the library folder', () => {
+      expect(getM4bBookName({ ...book, path: '/audiobooks/final empire.mp3', isFile: true })).to.equal(book.title)
+    })
+
+    it("uses the title when the folder is the author's", () => {
+      expect(getM4bBookName({ ...book, path: '/audiobooks/brandon sanderson' })).to.equal(book.title)
+      expect(getM4bBookName({ ...book, path: '/audiobooks/Terry Pratchett, Neil Gaiman', authorNames: ['Terry Pratchett', 'Neil Gaiman'] })).to.equal(book.title)
+    })
+
+    it('uses the folder name when the book has no authors', () => {
+      expect(getM4bBookName({ path: '/audiobooks/Beowulf (Heaney)', isFile: false, title: 'Beowulf' })).to.equal('Beowulf (Heaney)')
+    })
+  })
+
   describe('buildM4bFilename', () => {
     it('joins the title and the first two authors', () => {
       expect(buildM4bFilename('Good Omens', ['Terry Pratchett', 'Neil Gaiman', 'Third Author'])).to.equal('Good Omens_Terry Pratchett_Neil Gaiman.m4b')
