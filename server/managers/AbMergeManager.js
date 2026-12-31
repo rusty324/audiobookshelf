@@ -9,6 +9,7 @@ const SocketAuthority = require('../SocketAuthority')
 const { isWritable, copyToExisting } = require('../utils/fileUtils')
 const TrackProgressMonitor = require('../objects/TrackProgressMonitor')
 const { verifyMergedFile, measureAudioFiles, remapChaptersToTracks } = require('../utils/m4bVerification')
+const { buildM4bFilename, getAvailableFilepath } = require('../utils/m4bFilename')
 
 /**
  * @typedef AbMergeEncodeOptions
@@ -58,8 +59,13 @@ class AbMergeManager {
   async startAudiobookMerge(userId, libraryItem, options = {}) {
     const task = new Task()
 
-    const audiobookBaseName = libraryItem.isFile ? Path.basename(libraryItem.path, Path.extname(libraryItem.path)) : Path.basename(libraryItem.path)
-    const targetFilename = audiobookBaseName + '.m4b'
+    // Only used when the book has no usable title
+    const fallbackName = libraryItem.isFile ? Path.basename(libraryItem.path, Path.extname(libraryItem.path)) : Path.basename(libraryItem.path)
+    const targetFilename = buildM4bFilename(
+      libraryItem.media.title,
+      libraryItem.media.authors?.map((au) => au.name),
+      fallbackName
+    )
     const itemCachePath = Path.join(this.itemsCacheDir, libraryItem.id)
     const tempFilepath = Path.join(itemCachePath, targetFilename)
     const ffmetadataPath = Path.join(itemCachePath, 'ffmetadata.txt')
@@ -327,6 +333,12 @@ class AbMergeManager {
         })
       }
     }
+
+    // The other tracks are moved away by now, so a file that still has the target
+    // name is not part of this encode (an excluded track, or another book when
+    // the library has loose files). Don't replace it.
+    task.data.targetFilepath = await getAvailableFilepath(task.data.libraryItemDir, task.data.targetFilename, task.data.originalTrackPaths[0])
+    task.data.targetFilename = Path.basename(task.data.targetFilepath)
 
     // Move m4b to target, preserving the original track's permissions
     Logger.debug(`[AbMergeManager] Moving m4b from ${task.data.tempFilepath} to ${task.data.targetFilepath}`)

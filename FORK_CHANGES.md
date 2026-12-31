@@ -327,6 +327,17 @@ The output check above stopped short m4bs from replacing the originals, but the 
 
 Verified with new tests that run real ffmpeg on Xing-less VBR MP3s (header lengths stored → short m4b, measured lengths → full 6:00), chapter-remap tests, and an `AbMergeManager` run on those files: 6:00 m4b, chapters at 0/2:00/4:00, originals backed up. Full server suite: 794 passing, 1 pending.
 
+### M4B encoder names files by title and author
+
+Upstream names the encoded file after the book's folder (`<folder>.m4b`). The fork names it `<title>_<first author>_<second author>.m4b`, built by `server/utils/m4bFilename.js`.
+
+- Missing authors are left out, and authors after the second are ignored. If nothing is left of the title after cleaning, the old folder name is used in its place.
+- The full name is at most 100 characters (and 230 bytes). The title is cropped first; the authors are cropped only when the title is down to 40 characters.
+- Characters that aren't allowed in filenames are removed, and so are leading dots, because the scanner ignores dotfiles.
+- **An unrelated file with the same name is no longer replaced.** Upstream renames over it without a backup. The fork adds " (2)", " (3)" and so on. This matters more with title-based names, because two loose files in a library root can have the same title and author.
+
+Verified with 11 new tests and real encodes through the API: a two-track book with three authors and an unrelated file already using the name, and two loose files with the same title and author. All kept their library items after the encode and a forced rescan. Full server suite: 856 passing, 1 pending.
+
 ### M4B encode audit script (PR #40 — `6707802`)
 
 `scripts/check-m4b-backups.js` checks encodes made before the encoder's output check. For every book whose originals the encoder backed up to `cache/items/<item id>/`, it compares the length of the library's m4b with the length of the originals and flags differences over 1% or 10 seconds.
