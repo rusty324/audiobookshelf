@@ -202,7 +202,8 @@ def decode_audio(path: str, start_s: float, length_s: Optional[float]):
     except subprocess.CalledProcessError as exc:
         raise RuntimeError(f"ffmpeg could not decode {path}: "
                            f"{exc.stderr.decode(errors='replace').strip()}") from None
-    return np.frombuffer(out, np.float32)
+    # bytearray: a writable buffer, so torch.from_numpy does not warn.
+    return np.frombuffer(bytearray(out), np.float32)
 
 
 def keep_words_in(words: Sequence[TimedWord], start_ms: int,
