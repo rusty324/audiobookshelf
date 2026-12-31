@@ -42,7 +42,9 @@ class MeController {
       return res.json({ sessions: [], total: 0, numPages: 0, page, itemsPerPage })
     }
 
-    const refreshToken = req.cookies.refresh_token || req.headers['x-refresh-token']
+    const cookieToken = req.cookies.refresh_token
+    const headerToken = req.headers['x-refresh-token']
+    const refreshToken = typeof cookieToken === 'string' ? cookieToken : typeof headerToken === 'string' ? headerToken : null
     const { rows, count } = await Database.sessionModel.findAndCountAll({
       where: {
         userId: req.user.id,

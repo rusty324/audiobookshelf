@@ -315,18 +315,14 @@ class NotFoundError extends Error {
 module.exports.NotFoundError = NotFoundError
 
 /**
- * Safely extracts a query parameter as a string, rejecting arrays to prevent type confusion
- * Express query parameters can be arrays if the same parameter appears multiple times
- * @example ?author=Smith => "Smith"
- * @example ?author=Smith&author=Jones => throws error
+ * Extracts a query parameter, applying a default, required check, and maximum length
  *
  * @param {Object} query - Query object
  * @param {string} paramName - Parameter name
  * @param {string} defaultValue - Default value if undefined/null
  * @param {boolean} required - Whether the parameter is required
- * @param {number} maxLength - Optional maximum length (defaults to 10000 to prevent ReDoS attacks)
+ * @param {number} maxLength - Maximum length (defaults to 1000)
  * @returns {string} String value
- * @throws {ValidationError} If value is an array
  * @throws {ValidationError} If value is too long
  * @throws {ValidationError} If value is required but not provided
  */
@@ -338,13 +334,8 @@ module.exports.getQueryParamAsString = (query, paramName, defaultValue = '', req
     }
     return defaultValue
   }
-  // Explicitly reject arrays to prevent type confusion
-  if (Array.isArray(value)) {
-    throw new ValidationError(paramName, 'is an array')
-  }
-  // Reject excessively long strings to prevent ReDoS attacks
-  if (typeof value === 'string' && value.length > maxLength) {
+  if (value.length > maxLength) {
     throw new ValidationError(paramName, 'is too long')
   }
-  return String(value)
+  return value
 }

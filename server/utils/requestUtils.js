@@ -1,3 +1,22 @@
+const querystring = require('querystring')
+
+/**
+ * Parse a query string into string values. If a key is repeated, use the first value.
+ * https://nodejs.org/api/querystring.html#querystringparsestr-sep-eq-options
+ *
+ * @param {string} str
+ * @returns {Record<string, string>}
+ */
+function parseQueryString(str) {
+  const query = querystring.parse(str)
+  for (const key of Object.keys(query)) {
+    if (Array.isArray(query[key])) {
+      query[key] = query[key][0]
+    }
+  }
+  return query
+}
+
 /**
  * Whether the request was made over HTTPS.
  * Uses Express `req.secure` and `x-forwarded-proto`
@@ -39,5 +58,6 @@ function getRequestOrigin(req) {
 module.exports = {
   isRequestSecure,
   getRequestProtocol,
-  getRequestOrigin
+  getRequestOrigin,
+  parseQueryString
 }

@@ -1,6 +1,6 @@
 const { expect } = require('chai')
 
-const { isRequestSecure, getRequestProtocol, getRequestOrigin } = require('../../../server/utils/requestUtils')
+const { isRequestSecure, getRequestProtocol, getRequestOrigin, parseQueryString } = require('../../../server/utils/requestUtils')
 
 function mockReq({ secure = false, host = 'books.example.com', xForwardedProto = null } = {}) {
   return {
@@ -35,6 +35,25 @@ describe('requestUtils', () => {
       protocol: 'https',
       host: 'books.example.com',
       origin: 'https://books.example.com'
+    })
+  })
+
+  it('parseQueryString keeps values as strings', () => {
+    expect(parseQueryString('include=rssfeed,share&limit=10')).to.deep.equal({
+      include: 'rssfeed,share',
+      limit: '10'
+    })
+  })
+
+  it('parseQueryString does not parse nested keys as objects', () => {
+    expect(parseQueryString('include[toString]=1')).to.deep.equal({
+      'include[toString]': '1'
+    })
+  })
+
+  it('parseQueryString uses the first value when a key is repeated', () => {
+    expect(parseQueryString('include=a&include=b')).to.deep.equal({
+      include: 'a'
     })
   })
 })

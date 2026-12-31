@@ -3,6 +3,7 @@ const { Sequelize } = require('sequelize')
 const sinon = require('sinon')
 
 const Database = require('../../../server/Database')
+const SocketAuthority = require('../../../server/SocketAuthority')
 const LibraryController = require('../../../server/controllers/LibraryController')
 const zipHelpers = require('../../../server/utils/zipHelpers')
 const Logger = require('../../../server/Logger')
@@ -174,5 +175,42 @@ describe('LibraryController.downloadMultiple', () => {
     const pathObjects = zipHelpers.zipDirectoriesPipe.firstCall.args[0]
     expect(pathObjects).to.have.length(1)
     expect(pathObjects[0].path).to.equal('/test-lib/allowed')
+  })
+})
+
+describe('LibraryController.update', () => {
+  beforeEach(async () => {
+    global.ServerSettings = {}
+    Database.sequelize = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false })
+    Database.sequelize.uppercaseFirst = (str) => (str ? `${str[0].toUpperCase()}${str.substr(1)}` : '')
+    await Database.buildModels()
+
+    sinon.stub(Logger, 'debug')
+    sinon.stub(SocketAuthority, 'emitter')
+  })
+
+  afterEach(async () => {
+    sinon.restore()
+    await Database.sequelize.sync({ force: true })
+  })
+
+  it('ignores the removed epubsAllowScriptedContent setting from older clients', async () => {
+    const settings = Database.libraryModel.getDefaultLibrarySettingsForMediaType('book')
+    const { id } = await Database.libraryModel.create({ name: 'Test Library', mediaType: 'book', settings })
+    const library = await Database.libraryModel.findByIdWithFolders(id)
+    const req = {
+      user: { isAdminOrUp: true },
+      library,
+      body: { settings: { epubsAllowScriptedContent: true, hideSingleBookSeries: true } }
+    }
+    const res = { json: sinon.spy(), status: sinon.stub().returnsThis(), send: sinon.spy() }
+
+    await LibraryController.update(req, res)
+
+    const expectedSettings = { ...settings, hideSingleBookSeries: true }
+    expect(res.status.called).to.be.false
+    expect(res.json.firstCall.args[0].settings).to.deep.equal(expectedSettings)
+    await library.reload()
+    expect(library.settings).to.deep.equal(expectedSettings)
   })
 })

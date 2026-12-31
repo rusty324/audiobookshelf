@@ -15,7 +15,7 @@ const is = require('./libs/requestIp/isJs')
 const fileUtils = require('./utils/fileUtils')
 const { sweepUploadTempFiles } = require('./utils/fileUploadMiddleware')
 const { toNumber } = require('./utils/index')
-const { getRequestOrigin } = require('./utils/requestUtils')
+const { getRequestOrigin, parseQueryString } = require('./utils/requestUtils')
 const Logger = require('./Logger')
 
 const Auth = require('./Auth')
@@ -311,6 +311,7 @@ class Server {
     await this.init()
 
     const app = express()
+    app.set('query parser', parseQueryString)
 
     app.use((req, res, next) => {
       if (!global.ServerSettings.allowIframe) {

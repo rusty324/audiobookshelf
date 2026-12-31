@@ -248,8 +248,9 @@ class Auth {
   async handleLoginSuccessBasedOnCookie(req, res) {
     // Handle token generation and get userResponse object
     // For API based auth (e.g. mobile), we will return the refresh token in the response
-    const isApiBased = this.isAuthMethodAPIBased(req.cookies.auth_method)
-    Logger.debug(`[Auth] handleLoginSuccessBasedOnCookie: isApiBased: ${isApiBased}, auth_method: ${req.cookies.auth_method}`)
+    const authMethod = typeof req.cookies.auth_method === 'string' ? req.cookies.auth_method : null
+    const isApiBased = this.isAuthMethodAPIBased(authMethod)
+    Logger.debug(`[Auth] handleLoginSuccessBasedOnCookie: isApiBased: ${isApiBased}, auth_method: ${authMethod}`)
     const userResponse = await this.handleLoginSuccess(req, res, isApiBased)
 
     if (isApiBased) {
@@ -257,9 +258,11 @@ class Auth {
       res.json(userResponse)
     } else {
       // UI request -> check if we have a callback url
-      if (req.cookies.auth_cb) {
-        const stateQuery = req.cookies.auth_state ? `&state=${req.cookies.auth_state}` : ''
-        res.redirect(302, `${req.cookies.auth_cb}?accessToken=${userResponse.user.accessToken}${stateQuery}`)
+      const authCb = typeof req.cookies.auth_cb === 'string' ? req.cookies.auth_cb : null
+      const authState = typeof req.cookies.auth_state === 'string' ? req.cookies.auth_state : null
+      if (authCb) {
+        const stateQuery = authState ? `&state=${authState}` : ''
+        res.redirect(302, `${authCb}?accessToken=${userResponse.user.accessToken}${stateQuery}`)
       } else {
         Logger.error('[Auth] No callback or already expired')
         res.redirect(`/login?error=${encodeURIComponent('No callback or already expired')}&autoLaunch=0`)
@@ -316,13 +319,15 @@ class Auth {
 
     // Refresh token route
     router.post('/auth/refresh', async (req, res) => {
-      let refreshToken = req.cookies.refresh_token
+      const cookieToken = req.cookies.refresh_token
+      const headerToken = req.headers['x-refresh-token']
+      let refreshToken = typeof cookieToken === 'string' ? cookieToken : null
 
       // If x-refresh-token header is present, use it instead of the cookie
       // and return the refresh token in the response
       let shouldReturnRefreshToken = false
-      if (req.headers['x-refresh-token']) {
-        refreshToken = req.headers['x-refresh-token']
+      if (typeof headerToken === 'string' && headerToken) {
+        refreshToken = headerToken
         shouldReturnRefreshToken = true
       }
 
@@ -374,7 +379,8 @@ class Auth {
 
         if (!req.session[sessionKey]) {
           // Mobile clients send code_verifier and expect a status, not the web login page
-          const isMobile = req.cookies.auth_method === 'openid-mobile' || !!req.query.code_verifier
+          const authMethod = typeof req.cookies.auth_method === 'string' ? req.cookies.auth_method : null
+          const isMobile = authMethod === 'openid-mobile' || !!req.query.code_verifier
           Logger.error('[Auth] /auth/openid/callback route: No session')
           if (isMobile) {
             return res.status(400).send('No session')
@@ -471,7 +477,6 @@ class Auth {
      */
     router.post('/logout', async (req, res) => {
       // Refresh token can also be sent in the header.
-      // cookie-parser turns a "j:" cookie into an object, which must not be queried as a token.
       const cookieToken = req.cookies.refresh_token
       const headerToken = req.headers['x-refresh-token']
       const refreshToken = typeof cookieToken === 'string' ? cookieToken : typeof headerToken === 'string' ? headerToken : null
@@ -494,14 +499,15 @@ class Auth {
         if (err) {
           res.sendStatus(500)
         } else {
-          const authMethod = req.cookies.auth_method
+          const authMethod = typeof req.cookies.auth_method === 'string' ? req.cookies.auth_method : null
 
           res.clearCookie('auth_method')
 
           let logoutUrl = null
 
           if (authMethod === 'openid' || authMethod === 'openid-mobile') {
-            logoutUrl = this.oidcAuthStrategy.getEndSessionUrl(req, req.cookies.openid_id_token, authMethod)
+            const idToken = typeof req.cookies.openid_id_token === 'string' ? req.cookies.openid_id_token : null
+            logoutUrl = this.oidcAuthStrategy.getEndSessionUrl(req, idToken, authMethod)
             res.clearCookie('openid_id_token')
           }
 

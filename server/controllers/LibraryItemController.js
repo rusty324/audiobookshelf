@@ -1220,6 +1220,13 @@ class LibraryItemController {
    */
   async getLibraryFile(req, res) {
     const libraryFile = req.libraryFile
+    const extname = Path.extname(libraryFile.metadata.path)
+    const audioMimeType = getAudioMimeTypeFromExtname(extname)
+
+    // Only audio and supported images are served inline so files like HTML and SVG cannot run scripts on this origin
+    if (!audioMimeType && !globals.SupportedImageTypes.includes(extname.slice(1).toLowerCase())) {
+      res.attachment(libraryFile.metadata.filename)
+    }
 
     if (global.XAccel) {
       const encodedURI = encodeUriPath(global.XAccel + libraryFile.metadata.path)
@@ -1228,7 +1235,6 @@ class LibraryItemController {
     }
 
     // Express does not set the correct mimetype for m4b files so use our defined mimetypes if available
-    const audioMimeType = getAudioMimeTypeFromExtname(Path.extname(libraryFile.metadata.path))
     if (audioMimeType) {
       res.setHeader('Content-Type', audioMimeType)
     }

@@ -97,6 +97,19 @@ describe('old JSON serialization', () => {
     await Database.sequelize.sync({ force: true })
   })
 
+  describe('Library', () => {
+    it('leaves out the removed epubsAllowScriptedContent setting', async () => {
+      const settings = Database.libraryModel.getDefaultLibrarySettingsForMediaType('book')
+      expect(settings).to.not.have.property('epubsAllowScriptedContent')
+
+      const { id } = await Database.libraryModel.create({ name: 'Old Library', mediaType: 'book', settings: { ...settings, epubsAllowScriptedContent: true } })
+      const library = await Database.libraryModel.findByIdWithFolders(id)
+
+      expect(library.settings.epubsAllowScriptedContent).to.equal(true)
+      expect(library.toOldJSON().settings).to.deep.equal(settings)
+    })
+  })
+
   describe('Book', () => {
     it('toOldJSONExpanded is a strict superset of toOldJSONMinified', async () => {
       const libraryItem = await Database.libraryItemModel.getExpandedById(bookLibraryItemId)

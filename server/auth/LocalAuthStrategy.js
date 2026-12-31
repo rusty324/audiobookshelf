@@ -49,57 +49,62 @@ class LocalAuthStrategy {
    * @param {Function} done - Passport callback
    */
   async verifyCredentials(req, username, password, done) {
-    if (typeof username !== 'string' || typeof password !== 'string') {
-      this.logFailedLoginAttempt(req, typeof username === 'string' ? username : '[non-string]', 'Invalid username or password')
-      done(null, null)
-      return
-    }
-
-    // Load the user given it's username
-    const user = await Database.userModel.getUserByUsername(username.toLowerCase())
-
-    if (!user?.isActive) {
-      if (user) {
-        this.logFailedLoginAttempt(req, user.username, 'User is not active')
-      } else {
-        this.logFailedLoginAttempt(req, username, 'User not found')
-      }
-      done(null, null)
-      return
-    }
-
-    // Check passwordless root user
-    if (user.type === 'root' && !user.pash) {
-      if (password) {
-        // deny login
-        this.logFailedLoginAttempt(req, user.username, 'Root user has no password set')
+    try {
+      if (typeof username !== 'string' || typeof password !== 'string' || username.includes('\0')) {
+        this.logFailedLoginAttempt(req, typeof username === 'string' ? username : '[non-string]', 'Invalid username or password')
         done(null, null)
         return
       }
-      // approve login
-      Logger.info(`[LocalAuth] User "${user.username}" logged in from ip ${requestIp.getClientIp(req)}`)
 
-      done(null, user)
-      return
-    } else if (!user.pash) {
-      this.logFailedLoginAttempt(req, user.username, 'User has no password set. Might have been created with OpenID')
+      // Load the user given it's username
+      const user = await Database.userModel.getUserByUsername(username.toLowerCase())
+
+      if (!user?.isActive) {
+        if (user) {
+          this.logFailedLoginAttempt(req, user.username, 'User is not active')
+        } else {
+          this.logFailedLoginAttempt(req, username, 'User not found')
+        }
+        done(null, null)
+        return
+      }
+
+      // Check passwordless root user
+      if (user.type === 'root' && !user.pash) {
+        if (password) {
+          // deny login
+          this.logFailedLoginAttempt(req, user.username, 'Root user has no password set')
+          done(null, null)
+          return
+        }
+        // approve login
+        Logger.info(`[LocalAuth] User "${user.username}" logged in from ip ${requestIp.getClientIp(req)}`)
+
+        done(null, user)
+        return
+      } else if (!user.pash) {
+        this.logFailedLoginAttempt(req, user.username, 'User has no password set. Might have been created with OpenID')
+        done(null, null)
+        return
+      }
+
+      // Check password match
+      const compare = await bcrypt.compare(password, user.pash)
+      if (compare) {
+        // approve login
+        Logger.info(`[LocalAuth] User "${user.username}" logged in from ip ${requestIp.getClientIp(req)}`)
+
+        done(null, user)
+        return
+      }
+
+      // deny login
+      this.logFailedLoginAttempt(req, user.username, 'Invalid password')
       done(null, null)
-      return
+    } catch (error) {
+      Logger.error('[LocalAuth] Login verification failed', error)
+      done(error)
     }
-
-    // Check password match
-    const compare = await bcrypt.compare(password, user.pash)
-    if (compare) {
-      // approve login
-      Logger.info(`[LocalAuth] User "${user.username}" logged in from ip ${requestIp.getClientIp(req)}`)
-
-      done(null, user)
-      return
-    }
-
-    // deny login
-    this.logFailedLoginAttempt(req, user.username, 'Invalid password')
-    done(null, null)
   }
 
   /**

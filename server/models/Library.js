@@ -71,7 +71,6 @@ class Library extends Model {
         skipMatchingMediaWithAsin: false,
         skipMatchingMediaWithIsbn: false,
         audiobooksOnly: false,
-        epubsAllowScriptedContent: false,
         hideSingleBookSeries: false,
         onlyShowLaterBooksInContinueSeries: false,
         metadataPrecedence: this.defaultMetadataPrecedence,
@@ -200,6 +199,9 @@ class Library extends Model {
    * TODO: Update to use new model
    */
   toOldJSON() {
+    // epubsAllowScriptedContent was removed but may still be saved as true. Older clients read a missing value as off.
+    const { epubsAllowScriptedContent, ...settings } = this.settings || {}
+
     return {
       id: this.id,
       name: this.name,
@@ -208,9 +210,7 @@ class Library extends Model {
       icon: this.icon,
       mediaType: this.mediaType,
       provider: this.provider,
-      settings: {
-        ...this.settings
-      },
+      settings,
       lastScan: this.lastScan?.valueOf() || null,
       lastScanVersion: this.lastScanVersion,
       createdAt: this.createdAt.valueOf(),

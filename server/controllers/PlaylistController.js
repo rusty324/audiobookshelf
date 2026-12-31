@@ -41,10 +41,12 @@ class PlaylistController {
       Logger.warn(`[PlaylistController] User "${req.user.username}" attempted to create playlist in inaccessible library ${reqBody.libraryId}`)
       return res.sendStatus(403)
     }
-    const items = reqBody.items || []
-    const isPodcast = items.some((i) => i.episodeId)
+    const requestedItems = reqBody.items || []
+    const isPodcast = requestedItems.some((i) => i.episodeId)
     const libraryItemIds = new Set()
-    for (const item of items) {
+    const seenItemKeys = new Set()
+    const items = []
+    for (const item of requestedItems) {
       if (!item.libraryItemId || typeof item.libraryItemId !== 'string') {
         return res.status(400).send('Invalid playlist item')
       }
@@ -54,6 +56,12 @@ class PlaylistController {
         return res.status(400).send('Invalid playlist item episodeId')
       }
       libraryItemIds.add(item.libraryItemId)
+
+      const itemKey = item.episodeId || item.libraryItemId
+      if (!seenItemKeys.has(itemKey)) {
+        seenItemKeys.add(itemKey)
+        items.push(item)
+      }
     }
 
     // Load library items
@@ -427,8 +435,8 @@ class PlaylistController {
       }
 
       const mediaItemId = item.episodeId || libraryItem.media.id
-      if (req.playlist.playlistMediaItems.some((pmi) => pmi.mediaItemId === mediaItemId)) {
-        // Already exists in playlist
+      if (req.playlist.playlistMediaItems.some((pmi) => pmi.mediaItemId === mediaItemId) || mediaItemsToAdd.some((pmi) => pmi.mediaItemId === mediaItemId)) {
+        // Already exists in playlist or earlier in this batch
         continue
       } else {
         mediaItemsToAdd.push({
