@@ -140,3 +140,75 @@ def test_whole_segment_splitter_fallback():
     sp = _WholeSegmentSplitter()
     assert sp.span_tokenize("One. Two.") == [(0, 9)]
     assert sp.span_tokenize("") == []
+
+
+def test_chunk_spans_tile_the_file_with_padding():
+    from epub_audio_sync.aligner import chunk_spans
+    spans = chunk_spans(4000.0, chunk_s=1800, pad_s=15)
+    assert [(a, b) for a, b, _, _ in spans] == [(0, 1800), (1800, 3600), (3600, 4000)]
+    assert spans[0][2:] == (0.0, 1815)
+    assert spans[1][2:] == (1785, 3615)
+    assert spans[2][2:] == (3585, 4000.0)
+    assert chunk_spans(0.0) == [(0.0, 0.0, 0.0, 0.0)]
+    assert len(chunk_spans(1800.0, chunk_s=1800)) == 1
+
+
+def test_keep_words_in_uses_start_time():
+    from epub_audio_sync.aligner import TimedWord, keep_words_in
+    ws = [TimedWord("a", 990, 1010), TimedWord("b", 1000, 1200), TimedWord("c", 2000, 2100)]
+    assert [w.text for w in keep_words_in(ws, 1000, 2000)] == ["b"]
+
+
+def test_decode_audio_reads_a_slice(tmp_path):
+    import shutil, subprocess
+    import pytest
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    from epub_audio_sync.aligner import decode_audio
+    wav = tmp_path / "t.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=5",
+                    "-ar", "16000", str(wav)], check=True)
+    assert abs(len(decode_audio(str(wav), 1.0, 2.0)) - 32000) <= 16
+    assert abs(len(decode_audio(str(wav), 3.0, None)) - 32000) <= 16
+
+
+def test_transcribe_stitches_chunks_without_gaps_or_repeats(monkeypatch):
+    """Fake WhisperX: one word per second of decoded audio, named by its
+    absolute second, so stitched output must be exactly 0..duration-1."""
+    import sys, types
+    import numpy as np
+    from epub_audio_sync import aligner
+    from epub_audio_sync.models import AudioFile
+
+    decoded = {}
+
+    def fake_decode(path, start_s, length_s):
+        n = int(((length_s if length_s is not None else 100.0 - start_s)) * 16000)
+        audio = np.zeros(n, np.float32)
+        decoded[id(audio)] = start_s
+        return audio
+
+    class Model:
+        def transcribe(self, audio, **kw):
+            start = decoded[id(audio)]
+            secs = len(audio) // 16000
+            return {"segments": [{"words": [
+                {"word": f"w{int(start) + s}", "start": s, "end": s + 0.5}
+                for s in range(secs)]}], "_audio": audio}
+
+    fake = types.SimpleNamespace(
+        load_model=lambda *a, **k: Model(),
+        load_align_model=lambda **k: (None, None),
+        align=lambda segs, *a, **k: {"segments": segs})
+    monkeypatch.setitem(sys.modules, "whisperx", fake)
+    monkeypatch.setattr(aligner, "decode_audio", fake_decode)
+    monkeypatch.setattr(aligner, "_ensure_sentence_splitter", lambda: None)
+    monkeypatch.setattr(aligner, "CHUNK_S", 30)
+    monkeypatch.setattr(aligner, "CHUNK_PAD_S", 5)
+    monkeypatch.setattr(aligner.chunk_spans, "__defaults__", (30, 5))
+
+    files = [AudioFile(path="a", offset_ms=0, duration_ms=100_000),
+             AudioFile(path="b", offset_ms=100_000, duration_ms=100_000)]
+    words = aligner.transcribe(files)
+    assert [w.text for w in words] == [f"w{s}" for s in range(100)] * 2
+    assert [w.start_ms for w in words] == [s * 1000 for s in range(200)]
