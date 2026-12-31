@@ -78,6 +78,7 @@ If your Audiobookshelf server has no GPU (or no aligner installed), make the map
 on a desktop and upload it. The GUI does both in a browser window:
 
 ```bash
+source .venv/Scripts/activate
 python -m epub_audio_sync gui          # opens http://127.0.0.1:8765/?t=<token>
 python -m epub_audio_sync gui --no-browser --port 9000
 ```
