@@ -62,7 +62,7 @@ pip install -r requirements.txt
 Alignment (only needed for `sync`) also needs WhisperX, which has no release for
 Python 3.14 yet (pip then fails on `ctranslate2==4.4.0`). Use Python 3.13 in a
 virtual environment, e.g. on Windows `py install 3.13`, `py -V:3.13 -m venv .venv`,
-then activate it. WhisperX which installs PyTorch
+then activate it. WhisperX installs PyTorch
 (a large download), and `ffmpeg` on the PATH. A GPU is faster but not required.
 
 ```bash
