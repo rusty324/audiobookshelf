@@ -162,6 +162,9 @@ class ApiRouter {
     this.router.delete('/items/:id/sync-map', LibraryItemController.middleware.bind(this), forkRoute(LibraryItemController.deleteSyncMap.bind(this)))
     this.router.post('/items/:id/sync-map/generate', LibraryItemController.middleware.bind(this), forkRoute(LibraryItemController.generateSyncMap.bind(this)))
     this.router.delete('/items/:id/sync-map/generate', LibraryItemController.middleware.bind(this), forkRoute(LibraryItemController.cancelSyncMap.bind(this)))
+    // Ebook files outside the book's folder (fork). Admin only, checked in the handlers.
+    this.router.post('/items/:id/linked-ebook', LibraryItemController.middleware.bind(this), forkRoute(LibraryItemController.linkEbook.bind(this)))
+    this.router.delete('/items/:id/linked-ebook', LibraryItemController.middleware.bind(this), forkRoute(LibraryItemController.unlinkEbook.bind(this)))
     this.router.get('/items/:id/download', LibraryItemController.middleware.bind(this), LibraryItemController.download.bind(this))
     this.router.patch('/items/:id/media', LibraryItemController.middleware.bind(this), LibraryItemController.updateMedia.bind(this))
     this.router.get('/items/:id/cover', LibraryItemController.getCover.bind(this))

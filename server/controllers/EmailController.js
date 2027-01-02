@@ -2,6 +2,7 @@ const { Request, Response, NextFunction } = require('express')
 const Logger = require('../Logger')
 const SocketAuthority = require('../SocketAuthority')
 const Database = require('../Database')
+const LinkedEbookManager = require('../managers/LinkedEbookManager')
 
 /**
  * @typedef RequestUserObject
@@ -116,6 +117,7 @@ class EmailController {
       return res.sendStatus(403)
     }
 
+    await LinkedEbookManager.refresh(libraryItem)
     const ebookFile = libraryItem.media.ebookFile
     if (!ebookFile) {
       return res.status(404).send('Ebook file not found')

@@ -15,6 +15,7 @@ const SocketAuthority = require('../SocketAuthority')
 const BookFinder = require('../finders/BookFinder')
 const fsExtra = require('../libs/fsExtra')
 const EBookFile = require('../objects/files/EBookFile')
+const LinkedEbookManager = require('../managers/LinkedEbookManager')
 const AudioFile = require('../objects/files/AudioFile')
 const LibraryFile = require('../objects/files/LibraryFile')
 
@@ -174,8 +175,17 @@ class BookScanner {
       hasMediaChanges = true
     }
 
+    // Fork: a linked ebook is not in the item's folder, so the checks below don't apply to it
+    const updatedLinkedEbook = await LinkedEbookManager.getUpdated(media.ebookFile)
+    if (updatedLinkedEbook) {
+      libraryScan.addLog(LogLevel.DEBUG, `Updating linked ebook "${media.ebookFile.metadata.path}" => "${updatedLinkedEbook.metadata.path}" for book "${media.title}"`)
+      media.ebookFile = updatedLinkedEbook
+      media.changed('ebookFile', true)
+      hasMediaChanges = true
+    }
+
     // Check if ebook was removed
-    if (media.ebookFile && (librarySettings.audiobooksOnly || libraryItemData.checkEbookFileRemoved(media.ebookFile))) {
+    if (media.ebookFile && !media.ebookFile.isLinked && (librarySettings.audiobooksOnly || libraryItemData.checkEbookFileRemoved(media.ebookFile))) {
       media.ebookFile = null
       hasMediaChanges = true
     }
@@ -206,7 +216,8 @@ class BookScanner {
       hasMediaChanges = true
     }
 
-    const ebookFileScanData = await parseEbookMetadata.parse(media.ebookFile)
+    // A linked ebook only adds the file: its metadata and cover stay out of the audiobook
+    const ebookFileScanData = media.ebookFile?.isLinked ? null : await parseEbookMetadata.parse(media.ebookFile)
 
     const bookMetadata = await this.getBookMetadataFromScanData(media.audioFiles, ebookFileScanData, libraryItemData, libraryScan, librarySettings, existingLibraryItem.id)
     let authorsUpdated = false
@@ -445,7 +456,7 @@ class BookScanner {
     // Check/update the isSupplementary flag on libraryFiles for the LibraryItem
     for (const libraryFile of existingLibraryItem.libraryFiles) {
       if (globals.SupportedEbookTypes.includes(libraryFile.metadata.ext.slice(1).toLowerCase())) {
-        if (media.ebookFile && libraryFile.ino === media.ebookFile.ino) {
+        if (media.ebookFile && !media.ebookFile.isLinked && libraryFile.ino === media.ebookFile.ino) {
           if (libraryFile.isSupplementary !== false) {
             libraryFile.isSupplementary = false
             libraryItemUpdated = true
