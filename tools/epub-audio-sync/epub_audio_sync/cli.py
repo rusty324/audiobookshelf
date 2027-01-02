@@ -109,6 +109,10 @@ def _add_whisperx_args(p: argparse.ArgumentParser) -> None:
     g.add_argument("--threads", type=int, default=0,
                    help="CPU threads for Whisper (default: 0 = one per physical "
                         "core, at least 4)")
+    g.add_argument("--test-minutes", type=float, default=0, metavar="N",
+                   help="Test run: transcribe only the first N minutes and report "
+                        "the share of sentences timed there; writes no map, "
+                        "database row or transcript cache")
     g.add_argument("--allow-sleep", action="store_true",
                    help="Let the computer sleep while the map is made (by default "
                         "it is kept awake until the run ends; the screen may "
@@ -196,16 +200,38 @@ def _run_sync(args) -> int:
             _emit({"event": "progress", "stage": stage, "percent": pct,
                    "file": file_index, "files": file_count})
 
+    def on_estimate(est: dict) -> None:
+        if machine:
+            _emit({"event": "estimate", **est})
+        else:
+            logging.getLogger(__name__).info(
+                "So far: %d of %d sentences heard are timed (%.1f%%), first %.0f min",
+                est["timed"], est["sentences"], 100 * est["coverage"],
+                est.get("audioMs", 0) / 60000)
+
+    test = args.test_minutes and args.test_minutes > 0
+    limit_ms = int(args.test_minutes * 60000) if test else None
     with keep_awake(enabled=not args.allow_sleep):
         sync_fragments = align(
             parsed.fragments, audio_files, language=args.language,
             model_name=args.whisper_model, device=args.device,
             compute_type=args.compute_type, min_coverage=args.min_coverage,
             transcript_cache=args.transcript_cache, progress=on_progress,
-            threads=args.threads or None,
+            threads=args.threads or None, limit_ms=limit_ms, on_estimate=on_estimate,
         )
     if not sync_fragments:
         raise ValueError("Alignment produced no usable fragments.")
+
+    if test:
+        from .aligner import estimate_coverage
+        est = estimate_coverage(parsed.fragments, sync_fragments)
+        if machine:
+            _emit({"event": "done", "test": True, "testMinutes": args.test_minutes,
+                   "export": None, "bookId": None, **est})
+        else:
+            print(f"Test run ({args.test_minutes:g} min): {est['timed']} of "
+                  f"{est['sentences']} sentences timed ({100 * est['coverage']:.1f}%)")
+        return 0
 
     text_sha = sha256(parsed.canonical_text)
     doc = None

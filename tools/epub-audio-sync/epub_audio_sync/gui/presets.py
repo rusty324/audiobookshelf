@@ -62,7 +62,9 @@ DEFAULTS = {
     "minCoverage": 0.5,
     "reuseTranscript": True,
     "threads": 0,
+    "testMinutes": 0,
 }
+MAX_TEST_MINUTES = 600
 MAX_THREADS = 256
 
 
@@ -123,12 +125,19 @@ def validate_job(body: dict) -> Dict[str, object]:
         raise RequestError("CPU threads must be a whole number") from None
     if not 0 <= threads <= MAX_THREADS:
         raise RequestError(f"CPU threads must be between 0 (automatic) and {MAX_THREADS}")
+    try:
+        test_minutes = float(opts["testMinutes"] or 0)
+    except (TypeError, ValueError):
+        raise RequestError("Test run length must be a number of minutes") from None
+    if not 0 <= test_minutes <= MAX_TEST_MINUTES:
+        raise RequestError(f"Test run length must be between 0 (whole book) and {MAX_TEST_MINUTES} minutes")
     return {
         "epub": epub, "audio": audio, "output": str(out_path),
         "model": model, "device": opts["device"], "computeType": opts["computeType"],
         "language": language, "minCoverage": min_coverage,
         "reuseTranscript": bool(opts["reuseTranscript"]),
         "threads": threads,
+        "testMinutes": test_minutes,
     }
 
 
@@ -159,6 +168,8 @@ def build_command(job: Dict[str, object], python: str) -> List[str]:
         "--device", job["device"], "--compute-type", job["computeType"],
         "--min-coverage", str(job["minCoverage"]),
     ]
+    if job.get("testMinutes"):
+        cmd += ["--test-minutes", f"{job['testMinutes']:g}"]
     if job.get("threads"):
         cmd += ["--threads", str(job["threads"])]
     if job["reuseTranscript"]:

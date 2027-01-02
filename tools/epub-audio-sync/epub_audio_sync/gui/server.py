@@ -132,7 +132,8 @@ class JobRunner:
     @staticmethod
     def _describe(job: dict) -> dict:
         return {"title": Path(job["epub"]).stem, "output": job["output"],
-                "model": job.get("model"), "device": job.get("device")}
+                "model": job.get("model"), "device": job.get("device"),
+                "testMinutes": job.get("testMinutes") or 0}
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -176,7 +177,7 @@ class JobRunner:
             self._log.clear()
             self._cancel = False
             self._state = {"state": "running", "stage": "starting", "percent": 0, "file": 1,
-                           "files": len(job["audio"]), "startedAt": time.time(),
+                           "files": len(job["audio"]), "startedAt": time.time(), "test": bool(job.get("testMinutes")),
                            "output": job["output"], "title": Path(job["epub"]).stem}
             env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
             self._proc = subprocess.Popen(
@@ -232,8 +233,10 @@ class JobRunner:
                 if kind == "progress":
                     self._state.update(stage=event.get("stage"), percent=event.get("percent", 0),
                                        file=event.get("file", 1), files=event.get("files", 1))
+                elif kind == "estimate":
+                    self._state["estimate"] = {k: event.get(k) for k in ("sentences", "timed", "coverage", "audioMs")}
                 elif kind == "done":
-                    self._state["result"] = {k: event.get(k) for k in ("sentences", "timed", "coverage")}
+                    self._state["result"] = {k: event.get(k) for k in ("sentences", "timed", "coverage", "test", "testMinutes") if k in event}
                 elif kind == "error":
                     self._state["error"] = str(event.get("message", "Unknown error"))
 
@@ -257,7 +260,7 @@ class JobRunner:
             st["elapsedSec"] = int(time.time() - st["startedAt"])
             self._proc = None
             self._history.appendleft({
-                "title": st.get("title"), "output": st.get("output"), "state": st["state"],
+                "title": st.get("title"), "output": st.get("output"), "state": st["state"], "test": st.get("test", False),
                 "result": st.get("result"), "error": st.get("error"),
                 "elapsedSec": st["elapsedSec"], "finishedAt": time.time()})
         self._start_next()

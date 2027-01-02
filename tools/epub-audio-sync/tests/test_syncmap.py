@@ -177,3 +177,36 @@ def test_cli_error_event(tiny, tmp_path, monkeypatch, capsys):
     assert rc != 0
     last = json.loads(capsys.readouterr().out.splitlines()[-1])
     assert last == {"event": "error", "message": "model exploded"}
+
+
+def test_cli_test_run_reports_estimates_and_writes_nothing(tmp_path, monkeypatch, capsys):
+    """End to end through the CLI with transcription faked from the book text."""
+    import json
+    from epub_audio_sync import aligner, cli
+    from epub_audio_sync.aligner import TimedWord
+
+    epub = tmp_path / "book.epub"
+    make_epub(str(epub), ["<p>" + " ".join(
+        f"Sentence number {i} says something rather different each time {i}." for i in range(40)) + "</p>"])
+
+    def fake_transcribe(files, *a, limit_ms=None, on_chunk=None, **k):
+        from epub_audio_sync.epub_parser import parse_epub_full
+        text = " ".join(f.text for f in parse_epub_full(str(epub)).fragments)
+        words = [TimedWord(w, i * 300, i * 300 + 200) for i, w in enumerate(text.split())]
+        half = words[: len(words) // 2]
+        if on_chunk:
+            on_chunk(half)
+        return half
+
+    monkeypatch.setattr(aligner, "transcribe", fake_transcribe)
+    monkeypatch.setattr(aligner, "plan_audio", lambda paths, offsets=None: [
+        aligner.AudioFile(path=paths[0], offset_ms=0, duration_ms=3_600_000)])
+    out = tmp_path / "map.json"
+    code = cli.main(["sync", str(epub), "audio.m4b", "--export", str(out), "--no-db",
+                     "--json-events", "--test-minutes", "30", "--allow-sleep"])
+    assert code == 0 and not out.exists()
+    events = [json.loads(l) for l in capsys.readouterr().out.splitlines() if l.startswith("{")]
+    est = [e for e in events if e["event"] == "estimate"]
+    done = [e for e in events if e["event"] == "done"][0]
+    assert est and est[0]["coverage"] == 1.0
+    assert done["test"] is True and done["coverage"] == 1.0 and done["sentences"] >= 15
