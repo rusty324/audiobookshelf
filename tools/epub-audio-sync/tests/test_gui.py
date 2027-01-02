@@ -388,3 +388,74 @@ def test_threads_option_is_validated_and_passed(tmp_path):
         body["options"]["threads"] = bad
         with pytest.raises(presets.RequestError):
             presets.validate_job(body)
+
+
+# --- queue ----------------------------------------------------------------------
+
+def queue_builder():
+    """'slow' outputs wait until a flag file exists; others finish at once."""
+    def build(job, python):
+        script = textwrap.dedent(f"""
+            import json, os, time
+            out = {job['output']!r}
+            if 'slow' in out:
+                while not os.path.exists(out + '.go'):
+                    time.sleep(0.05)
+            print(json.dumps({{"event": "done", "sentences": 1, "timed": 1, "coverage": 1.0}}))
+        """)
+        return [sys.executable, "-u", "-c", script]
+    return build
+
+
+def job_named(tmp_path, name):
+    return {"epub": f"/x/{name}.epub", "audio": ["a"], "output": str(tmp_path / f"{name}.json")}
+
+
+def wait_until(pred, timeout=15):
+    end = time.time() + timeout
+    while time.time() < end:
+        if pred():
+            return
+        time.sleep(0.05)
+    raise AssertionError("condition not reached")
+
+
+def test_queue_runs_jobs_in_order(tmp_path):
+    r = server.JobRunner(command_builder=queue_builder())
+    first = job_named(tmp_path, "slow1")
+    r.enqueue(first)  # idle: starts at once
+    snap = r.enqueue(job_named(tmp_path, "b"))
+    snap = r.enqueue(job_named(tmp_path, "c"))
+    assert snap["state"] == "running" and snap["title"] == "slow1"
+    assert [q["title"] for q in snap["queue"]] == ["b", "c"]
+    open(first["output"] + ".go", "w").close()
+    wait_until(lambda: len(r.snapshot()["history"]) == 3)
+    snap = r.snapshot()
+    assert [h["title"] for h in snap["history"]] == ["c", "b", "slow1"]  # newest first
+    assert all(h["state"] == "done" for h in snap["history"]) and snap["queue"] == []
+
+
+def test_cancel_stops_only_the_running_job(tmp_path):
+    r = server.JobRunner(command_builder=queue_builder())
+    r.enqueue(job_named(tmp_path, "slow1"))
+    r.enqueue(job_named(tmp_path, "b"))
+    r.cancel()
+    wait_until(lambda: len(r.snapshot()["history"]) == 2)
+    assert [h["state"] for h in r.snapshot()["history"]] == ["done", "canceled"]
+
+
+def test_remove_from_queue(tmp_path):
+    r = server.JobRunner(command_builder=queue_builder())
+    slow = job_named(tmp_path, "slow1")
+    r.enqueue(slow)
+    r.enqueue(job_named(tmp_path, "b"))
+    snap = r.enqueue(job_named(tmp_path, "c"))
+    b_id = snap["queue"][0]["id"]
+    assert [q["title"] for q in r.remove_queued(b_id)["queue"]] == ["c"]
+    with pytest.raises(presets.RequestError, match="no longer"):
+        r.remove_queued(b_id)
+    assert r.remove_queued(None)["queue"] == []
+    open(slow["output"] + ".go", "w").close()
+    wait_until(lambda: r.snapshot()["history"])
+    time.sleep(0.3)
+    assert [h["title"] for h in r.snapshot()["history"]] == ["slow1"]
