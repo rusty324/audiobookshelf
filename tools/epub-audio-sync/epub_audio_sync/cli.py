@@ -106,6 +106,13 @@ def _add_whisperx_args(p: argparse.ArgumentParser) -> None:
     g.add_argument("--device", default="cpu", help="cpu or cuda (default: cpu)")
     g.add_argument("--compute-type", default="int8",
                    help="int8 on CPU, float16 on GPU (default: int8)")
+    g.add_argument("--threads", type=int, default=0,
+                   help="CPU threads for Whisper (default: 0 = one per physical "
+                        "core, at least 4)")
+    g.add_argument("--allow-sleep", action="store_true",
+                   help="Let the computer sleep while the map is made (by default "
+                        "it is kept awake until the run ends; the screen may "
+                        "still turn off)")
     g.add_argument("--min-coverage", type=float, default=0.5,
                    help="Fraction of a sentence's words that must match the "
                         "transcript for it to be timed (default: 0.5)")
@@ -166,6 +173,7 @@ def _disable_telemetry() -> None:
 def _run_sync(args) -> int:
     _disable_telemetry()
     from .aligner import align, plan_audio
+    from .keepawake import keep_awake
     from .syncmap import build_export, write_export
     from . import __version__
 
@@ -188,12 +196,14 @@ def _run_sync(args) -> int:
             _emit({"event": "progress", "stage": stage, "percent": pct,
                    "file": file_index, "files": file_count})
 
-    sync_fragments = align(
-        parsed.fragments, audio_files, language=args.language,
-        model_name=args.whisper_model, device=args.device,
-        compute_type=args.compute_type, min_coverage=args.min_coverage,
-        transcript_cache=args.transcript_cache, progress=on_progress,
-    )
+    with keep_awake(enabled=not args.allow_sleep):
+        sync_fragments = align(
+            parsed.fragments, audio_files, language=args.language,
+            model_name=args.whisper_model, device=args.device,
+            compute_type=args.compute_type, min_coverage=args.min_coverage,
+            transcript_cache=args.transcript_cache, progress=on_progress,
+            threads=args.threads or None,
+        )
     if not sync_fragments:
         raise ValueError("Alignment produced no usable fragments.")
 

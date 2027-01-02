@@ -212,6 +212,16 @@ def keep_words_in(words: Sequence[TimedWord], start_ms: int,
     return [w for w in words if start_ms <= w.start_ms < end_ms]
 
 
+def default_threads() -> int:
+    """CPU threads for Whisper: about one per physical core.
+
+    WhisperX uses 4 unless told otherwise, which leaves most of a bigger CPU
+    idle. ``os.cpu_count()`` counts hyper-threads, which add little here, so
+    take half of it (at least 4).
+    """
+    return max(4, (os.cpu_count() or 4) // 2)
+
+
 def transcribe(
     audio_files: Sequence[AudioFile],
     language: str = "eng",
@@ -220,6 +230,7 @@ def transcribe(
     compute_type: str = "int8",
     batch_size: int = 8,
     progress: Optional[ProgressFn] = None,
+    threads: Optional[int] = None,
 ) -> List[TimedWord]:
     """Transcribe audio files into word-level timestamps with WhisperX.
 
@@ -235,9 +246,11 @@ def transcribe(
 
     lang = to_iso2(language)
     count = len(audio_files)
-    log.info("Loading WhisperX model %r on %s (%s)", model_name, device, compute_type)
+    threads = threads or default_threads()
+    log.info("Loading WhisperX model %r on %s (%s, %d CPU threads)", model_name,
+             device, compute_type, threads)
     model = whisperx.load_model(model_name, device, compute_type=compute_type,
-                                language=lang)
+                                language=lang, threads=threads)
     _ensure_sentence_splitter()
     align_model, metadata = whisperx.load_align_model(language_code=lang,
                                                       device=device)
@@ -498,6 +511,7 @@ def align(
     min_coverage: float = 0.5,
     transcript_cache: Optional[str] = None,
     progress: Optional[ProgressFn] = None,
+    threads: Optional[int] = None,
 ) -> List[SyncFragment]:
     """Transcribe with WhisperX and match to the EPUB text.
 
@@ -514,7 +528,7 @@ def align(
             progress("match", 100.0, len(audio_files), len(audio_files))
     else:
         words = transcribe(audio_files, language, model_name, device, compute_type,
-                           progress=progress)
+                           progress=progress, threads=threads)
         if transcript_cache:
             save_words(words, transcript_cache)
     rows = match_fragments(text_fragments, words, min_coverage)
