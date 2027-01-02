@@ -59,7 +59,10 @@ cd tools/epub-audio-sync
 pip install -r requirements.txt
 ```
 
-Alignment (only needed for `sync`) also needs WhisperX, which installs PyTorch
+Alignment (only needed for `sync`) also needs WhisperX, which has no release for
+Python 3.14 yet (pip then fails on `ctranslate2==4.4.0`). Use Python 3.13 in a
+virtual environment, e.g. on Windows `py install 3.13`, `py -V:3.13 -m venv .venv`,
+then activate it. WhisperX installs PyTorch
 (a large download), and `ffmpeg` on the PATH. A GPU is faster but not required.
 
 ```bash
@@ -130,8 +133,11 @@ Accuracy of the word times was only spot-checked against the transcript text,
 not against a hand-timed reference, and this is one book. Only the `small` model
 on CPU has been tried.
 
-Known gaps: numerals ("1984" vs "nineteen eighty-four") never match; the whole
-file is decoded into memory; transcription is not chunked or resumable.
+Known gaps: numerals ("1984" vs "nineteen eighty-four") never match;
+transcription is not resumable. Audio is decoded and transcribed in 30-minute
+chunks (with 15 s of overlap for context), so a 20+ hour file needs only a few
+hundred MB for audio; before this, a 21-hour book failed with "Unable to
+allocate 4.46 GiB".
 
 ### Why not Aeneas
 

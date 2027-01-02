@@ -155,6 +155,63 @@ def overall_percent(files: Sequence[AudioFile], index: int, within: float) -> fl
     return max(0.0, min(100.0, 100.0 * done / total))
 
 
+# Long files are decoded and transcribed in chunks so memory stays small: a
+# whole 20 hour book decoded at once needs several copies of a 4.5 GB array.
+# Each chunk is decoded with some padding on both sides so words at a boundary
+# keep their context; only words that start inside the chunk proper are kept.
+_SAMPLE_RATE = 16000
+CHUNK_S = 30 * 60
+CHUNK_PAD_S = 15
+
+
+def chunk_spans(duration_s: float, chunk_s: float = CHUNK_S,
+                pad_s: float = CHUNK_PAD_S) -> List[Tuple[float, float, float, float]]:
+    """Split ``duration_s`` into chunks.
+
+    Returns ``(keep_start, keep_end, decode_start, decode_end)`` in seconds.
+    The keep ranges tile ``[0, duration_s)`` without gaps or overlap; the
+    decode ranges add ``pad_s`` on each side, clamped to the file.
+    """
+    spans = []
+    start = 0.0
+    while start < duration_s or not spans:
+        end = min(start + chunk_s, duration_s)
+        spans.append((start, end, max(0.0, start - pad_s), min(duration_s, end + pad_s)))
+        if end >= duration_s:
+            break
+        start = end
+    return spans
+
+
+def decode_audio(path: str, start_s: float, length_s: Optional[float]):
+    """Decode part of a file to 16 kHz mono float32 (what WhisperX expects).
+
+    ``length_s=None`` decodes to the end of the file, so audio past a too-short
+    probed duration (e.g. a VBR MP3 without a Xing header) is not lost.
+    """
+    import numpy as np
+
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{start_s:.3f}"]
+    if length_s is not None:
+        cmd += ["-t", f"{length_s:.3f}"]
+    cmd += ["-i", path, "-f", "f32le", "-ac", "1", "-ar", str(_SAMPLE_RATE), "-"]
+    try:
+        out = subprocess.run(cmd, capture_output=True, check=True).stdout
+    except FileNotFoundError:
+        raise RuntimeError("ffmpeg not found; install ffmpeg") from None
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(f"ffmpeg could not decode {path}: "
+                           f"{exc.stderr.decode(errors='replace').strip()}") from None
+    # bytearray: a writable buffer, so torch.from_numpy does not warn.
+    return np.frombuffer(bytearray(out), np.float32)
+
+
+def keep_words_in(words: Sequence[TimedWord], start_ms: int,
+                  end_ms: int) -> List[TimedWord]:
+    """Words whose start falls in ``[start_ms, end_ms)``."""
+    return [w for w in words if start_ms <= w.start_ms < end_ms]
+
+
 def transcribe(
     audio_files: Sequence[AudioFile],
     language: str = "eng",
@@ -171,8 +228,8 @@ def transcribe(
     whole audiobook's timeline.
 
     Defaults target CPU. On a GPU use ``device="cuda"``,
-    ``compute_type="float16"`` and a larger model. Each file is decoded to 16 kHz
-    float32 in memory (~2.3 GB for a 10 hour file).
+    ``compute_type="float16"`` and a larger model. Audio is decoded in
+    30-minute chunks (about 120 MB each), so file length does not matter.
     """
     import whisperx  # lazy: pulls in torch
 
@@ -191,22 +248,41 @@ def transcribe(
 
     words: List[TimedWord] = []
     for i, af in enumerate(audio_files):
-        audio = whisperx.load_audio(af.path)
-        log.info("Transcribing file %d/%d (%.1f minutes)...", i + 1, count,
-                 len(audio) / 16000 / 60)
+        duration_s = af.duration_ms / 1000
+        spans = chunk_spans(duration_s)
+        log.info("Transcribing file %d/%d (%.1f minutes, %d chunk(s))...", i + 1,
+                 count, duration_s / 60, len(spans))
         report("transcribe", i, 0.0)
-        result = model.transcribe(
-            audio, batch_size=batch_size, language=lang,
-            progress_callback=lambda pct, i=i: report(
-                "transcribe", i, _TRANSCRIBE_SHARE * pct / 100))
-        log.info("Aligning words (wav2vec2), file %d/%d...", i + 1, count)
-        aligned = whisperx.align(
-            result["segments"], align_model, metadata, audio, device,
-            return_char_alignments=False,
-            progress_callback=lambda pct, i=i: report(
-                "align", i, _TRANSCRIBE_SHARE + (1 - _TRANSCRIBE_SHARE) * pct / 100))
-        words.extend(shift_words(words_from_whisperx(aligned.get("segments", [])),
-                                 af.offset_ms))
+        for c, (keep0, keep1, dec0, dec1) in enumerate(spans):
+            share0 = (keep0 / duration_s) if duration_s else 0.0
+            share = ((keep1 - keep0) / duration_s) if duration_s else 1.0
+
+            def within(stage_pct: float, phase0: float, phase: float,
+                       share0=share0, share=share) -> float:
+                return share0 + share * (phase0 + phase * stage_pct / 100)
+
+            last = c == len(spans) - 1
+            audio = decode_audio(af.path, dec0, None if last else dec1 - dec0)
+            if len(audio) == 0:
+                continue
+            log.info("Chunk %d/%d (%.0f-%.0f min)", c + 1, len(spans),
+                     keep0 / 60, keep1 / 60)
+            result = model.transcribe(
+                audio, batch_size=batch_size, language=lang,
+                progress_callback=lambda pct, i=i, w=within: report(
+                    "transcribe", i, w(pct, 0.0, _TRANSCRIBE_SHARE)))
+            aligned = whisperx.align(
+                result["segments"], align_model, metadata, audio, device,
+                return_char_alignments=False,
+                progress_callback=lambda pct, i=i, w=within: report(
+                    "align", i, w(pct, _TRANSCRIBE_SHARE, 1 - _TRANSCRIBE_SHARE)))
+            chunk_words = shift_words(words_from_whisperx(aligned.get("segments", [])),
+                                      int(round(dec0 * 1000)))
+            words.extend(shift_words(
+                keep_words_in(chunk_words, int(round(keep0 * 1000)),
+                              2 ** 62 if last else int(round(keep1 * 1000))),
+                af.offset_ms))
+            del audio, result, aligned
         report("align", i, 1.0)
     return words
 
