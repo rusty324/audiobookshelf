@@ -88,6 +88,10 @@ canceled. Pass `--allow-sleep` to turn it off.
 If your Audiobookshelf server has no GPU (or no aligner installed), make the map
 on a desktop and upload it. The GUI does both in a browser window:
 
+On Windows you can also double-click `start-gui.cmd` in this folder: it uses the
+`.venv` next to it when there is one, opens the browser, and keeps running in
+its window (close the window to stop the GUI).
+
 ```bash
 source .venv/Scripts/activate
 python -m epub_audio_sync gui          # opens http://127.0.0.1:8765/?t=<token>
@@ -105,6 +109,13 @@ python -m epub_audio_sync gui --no-browser --port 9000
    (transcribing, timing each word, matching), with elapsed time, a log and **Cancel**.
    It reports how many sentences were timed; under 90% usually means the wrong
    files or a heavily abridged/changed text.
+   After each 30-minute chunk it shows an estimate: the share of sentences timed
+   between the first and last sentence heard so far. After an hour of audio this
+   is enough to catch the wrong book, edition or file order; problems later in
+   the book only show when the run gets there. *Test run: first N minutes* stops
+   after that much audio and reports the same number without saving a map
+   (handy for comparing models on the same hour; the transcript cache is not
+   used). Command line: `--test-minutes N`.
    **Add to queue** instead saves the current files and settings as one book and
    clears the files for the next one; queued books run one after another (the
    computer is kept awake during each run). Cancel stops only the running book.
