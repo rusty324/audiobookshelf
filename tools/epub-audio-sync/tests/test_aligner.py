@@ -212,3 +212,55 @@ def test_transcribe_stitches_chunks_without_gaps_or_repeats(monkeypatch):
     words = aligner.transcribe(files)
     assert [w.text for w in words] == [f"w{s}" for s in range(100)] * 2
     assert [w.start_ms for w in words] == [s * 1000 for s in range(200)]
+
+
+def test_limit_files_cuts_the_timeline():
+    from epub_audio_sync.aligner import limit_files
+    from epub_audio_sync.models import AudioFile
+    files = [AudioFile("a", 0, 60_000), AudioFile("b", 60_000, 60_000), AudioFile("c", 120_000, 60_000)]
+    assert limit_files(files, None) == (files, [False, False, False])
+    cut, flags = limit_files(files, 90_000)
+    assert [(f.path, f.duration_ms) for f in cut] == [("a", 60_000), ("b", 30_000)]
+    assert flags == [False, True]
+
+
+def test_estimate_coverage_counts_only_the_stretch_heard():
+    from epub_audio_sync.aligner import estimate_coverage
+    from epub_audio_sync.models import SyncFragment, TextFragment
+    frags = [TextFragment(i, f"sentence number {i}", i * 100, i * 100 + 17) for i in range(10)]
+    # front matter 0-1 untimed, 2..6 heard with 4 untimed, 7..9 not reached yet
+    rows = [SyncFragment(f.char_start, f.char_end, 0, 1) for f in frags if f.index in (2, 3, 5, 6)]
+    est = estimate_coverage(frags, rows)
+    assert est == {"coverage": 0.8, "timed": 4, "sentences": 5}
+    assert estimate_coverage(frags, [])["sentences"] == 0
+
+
+def test_transcribe_limit_and_chunk_callback(monkeypatch):
+    import sys, types
+    import numpy as np
+    from epub_audio_sync import aligner
+    from epub_audio_sync.models import AudioFile
+
+    calls = []
+
+    def fake_decode(path, start_s, length_s):
+        calls.append((path, start_s, length_s))
+        return np.zeros(int(length_s * 16000), np.float32)
+
+    fake = types.SimpleNamespace(
+        load_model=lambda *a, **k: types.SimpleNamespace(
+            transcribe=lambda audio, **kw: {"segments": [{"words": [
+                {"word": "w", "start": s, "end": s + 0.5} for s in range(len(audio) // 16000)]}]}),
+        load_align_model=lambda **k: (None, None),
+        align=lambda segs, *a, **k: {"segments": segs})
+    monkeypatch.setitem(sys.modules, "whisperx", fake)
+    monkeypatch.setattr(aligner, "decode_audio", fake_decode)
+    monkeypatch.setattr(aligner, "_ensure_sentence_splitter", lambda: None)
+    monkeypatch.setattr(aligner.chunk_spans, "__defaults__", (30, 5))
+    seen = []
+    files = [AudioFile("a", 0, 100_000), AudioFile("b", 100_000, 100_000)]
+    words = aligner.transcribe(files, limit_ms=50_000, on_chunk=lambda w: seen.append(len(w)))
+    assert all(p == "a" for p, _, _ in calls)          # b is past the limit
+    assert all(l is not None for _, _, l in calls)      # never decode to end of a cut file
+    assert max(w.start_ms for w in words) < 50_000
+    assert seen == [30, 50]

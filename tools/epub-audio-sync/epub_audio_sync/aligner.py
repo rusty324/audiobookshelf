@@ -29,7 +29,7 @@ import logging
 import os
 import re
 import subprocess
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from difflib import SequenceMatcher
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -231,6 +231,8 @@ def transcribe(
     batch_size: int = 8,
     progress: Optional[ProgressFn] = None,
     threads: Optional[int] = None,
+    limit_ms: Optional[int] = None,
+    on_chunk: Optional[Callable[[Sequence[TimedWord]], None]] = None,
 ) -> List[TimedWord]:
     """Transcribe audio files into word-level timestamps with WhisperX.
 
@@ -241,9 +243,13 @@ def transcribe(
     Defaults target CPU. On a GPU use ``device="cuda"``,
     ``compute_type="float16"`` and a larger model. Audio is decoded in
     30-minute chunks (about 120 MB each), so file length does not matter.
+
+    ``limit_ms`` transcribes only the start of the combined timeline (a test
+    run). ``on_chunk`` is called with all words so far after each chunk.
     """
     import whisperx  # lazy: pulls in torch
 
+    audio_files, truncated = limit_files(audio_files, limit_ms)
     lang = to_iso2(language)
     count = len(audio_files)
     threads = threads or default_threads()
@@ -275,7 +281,8 @@ def transcribe(
                 return share0 + share * (phase0 + phase * stage_pct / 100)
 
             last = c == len(spans) - 1
-            audio = decode_audio(af.path, dec0, None if last else dec1 - dec0)
+            to_end = last and not truncated[i]
+            audio = decode_audio(af.path, dec0, None if to_end else dec1 - dec0)
             if len(audio) == 0:
                 continue
             log.info("Chunk %d/%d (%.0f-%.0f min)", c + 1, len(spans),
@@ -293,11 +300,55 @@ def transcribe(
                                       int(round(dec0 * 1000)))
             words.extend(shift_words(
                 keep_words_in(chunk_words, int(round(keep0 * 1000)),
-                              2 ** 62 if last else int(round(keep1 * 1000))),
+                              2 ** 62 if to_end else int(round(keep1 * 1000))),
                 af.offset_ms))
             del audio, result, aligned
+            if on_chunk:
+                on_chunk(words)
         report("align", i, 1.0)
     return words
+
+
+def limit_files(audio_files: Sequence[AudioFile], limit_ms: Optional[int]
+                ) -> Tuple[List[AudioFile], List[bool]]:
+    """Cut the timeline to its first ``limit_ms`` (None: keep all).
+
+    Returns the files that start before the limit, the last one shortened,
+    and for each whether it was shortened.
+    """
+    if not limit_ms or limit_ms <= 0:
+        return list(audio_files), [False] * len(audio_files)
+    files: List[AudioFile] = []
+    cut: List[bool] = []
+    for af in audio_files:
+        room = limit_ms - af.offset_ms
+        if room <= 0:
+            break
+        if af.duration_ms > room:
+            files.append(replace(af, duration_ms=room))
+            cut.append(True)
+        else:
+            files.append(af)
+            cut.append(False)
+    return files, cut
+
+
+def estimate_coverage(text_fragments: Sequence[TextFragment],
+                      rows: Sequence[SyncFragment]) -> dict:
+    """Share of sentences timed between the first and last sentence heard.
+
+    Used while a book is still being transcribed (and for test runs): only the
+    stretch of the book the audio has reached so far counts, and the front
+    matter before the first timed sentence is left out, since narrators skip it.
+    """
+    timed_starts = {r.char_offset_start for r in rows}
+    idx = [i for i, tf in enumerate(text_fragments) if tf.char_start in timed_starts]
+    if not idx:
+        return {"coverage": 0.0, "timed": 0, "sentences": 0}
+    span = [tf for tf in text_fragments[idx[0]:idx[-1] + 1] if tokenize(tf.text)]
+    timed = sum(1 for tf in span if tf.char_start in timed_starts)
+    return {"coverage": round(timed / len(span), 4) if span else 0.0,
+            "timed": timed, "sentences": len(span)}
 
 
 def words_from_whisperx(segments: Sequence[dict]) -> List[TimedWord]:
@@ -512,6 +563,8 @@ def align(
     transcript_cache: Optional[str] = None,
     progress: Optional[ProgressFn] = None,
     threads: Optional[int] = None,
+    limit_ms: Optional[int] = None,
+    on_estimate: Optional[Callable[[dict], None]] = None,
 ) -> List[SyncFragment]:
     """Transcribe with WhisperX and match to the EPUB text.
 
@@ -520,7 +573,22 @@ def align(
     seconds). Otherwise the transcript is written there after transcribing. The
     cache holds times on the combined timeline, so it is only valid for the same
     audio files in the same order.
+
+    ``limit_ms`` makes a test run over the start of the audio only; the cache
+    is neither read nor written then. ``on_estimate`` gets
+    :func:`estimate_coverage` after each transcribed chunk.
     """
+    def on_chunk(words: Sequence[TimedWord]) -> None:
+        try:
+            est = estimate_coverage(text_fragments,
+                                    match_fragments(text_fragments, words, min_coverage))
+            est["audioMs"] = words[-1].end_ms if words else 0
+            on_estimate(est)
+        except Exception as exc:  # an estimate must never stop the run
+            log.warning("Could not estimate coverage: %s", exc)
+
+    if limit_ms:
+        transcript_cache = None
     if transcript_cache and os.path.exists(transcript_cache):
         log.info("Using cached transcript %s", transcript_cache)
         words = load_words(transcript_cache)
@@ -528,7 +596,8 @@ def align(
             progress("match", 100.0, len(audio_files), len(audio_files))
     else:
         words = transcribe(audio_files, language, model_name, device, compute_type,
-                           progress=progress, threads=threads)
+                           progress=progress, threads=threads, limit_ms=limit_ms,
+                           on_chunk=on_chunk if on_estimate else None)
         if transcript_cache:
             save_words(words, transcript_cache)
     rows = match_fragments(text_fragments, words, min_coverage)

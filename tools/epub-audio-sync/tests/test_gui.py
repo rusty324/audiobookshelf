@@ -459,3 +459,27 @@ def test_remove_from_queue(tmp_path):
     wait_until(lambda: r.snapshot()["history"])
     time.sleep(0.3)
     assert [h["title"] for h in r.snapshot()["history"]] == ["slow1"]
+
+
+def test_test_minutes_option(tmp_path):
+    epub = tmp_path / "b.epub"; epub.write_bytes(b"x")
+    audio = tmp_path / "a.mp3"; audio.write_bytes(b"x")
+    body = {"epub": str(epub), "audio": [str(audio)], "output": str(tmp_path / "m.json"),
+            "options": {"testMinutes": 60}}
+    cmd = presets.build_command(presets.validate_job(body), "python")
+    assert cmd[cmd.index("--test-minutes") + 1] == "60"
+    body["options"]["testMinutes"] = 601
+    with pytest.raises(presets.RequestError):
+        presets.validate_job(body)
+
+
+def test_runner_tracks_estimate_and_test_result():
+    r = server.JobRunner(command_builder=fake_builder("""
+        import json
+        print(json.dumps({"event": "estimate", "coverage": 0.9, "timed": 9, "sentences": 10, "audioMs": 1800000}))
+        print(json.dumps({"event": "done", "test": True, "testMinutes": 30, "coverage": 0.9, "timed": 9, "sentences": 10}))
+    """))
+    r.start({**JOB, "testMinutes": 30})
+    snap = wait_for(r, {"done", "error"})
+    assert snap["estimate"]["audioMs"] == 1800000
+    assert snap["result"]["test"] is True and snap["history"][0]["test"] is True
