@@ -32,6 +32,7 @@ from typing import Callable, Dict, List, Optional
 
 from .. import __version__
 from . import presets
+from ..aligner import default_threads
 
 STATIC_DIR = Path(__file__).parent / "static"
 TOOL_ROOT = Path(__file__).resolve().parents[2]  # directory containing epub_audio_sync/
@@ -385,7 +386,8 @@ class _Handler(BaseHTTPRequestHandler):
                 "version": __version__, "presets": presets.PRESETS, "defaultPreset": presets.DEFAULT_PRESET,
                 "defaults": presets.DEFAULTS, "devices": presets.DEVICES, "computeTypes": presets.COMPUTE_TYPES,
                 "models": presets.MODELS, "environment": self.server.environment,
-                "home": str(Path.home()), "platform": os.name})
+                "home": str(Path.home()), "platform": os.name,
+                "cpu": {"logical": os.cpu_count(), "autoThreads": default_threads()}})
         if method == "GET" and route == "/api/fs":
             return self._send(200, list_directory((query.get("path") or [""])[0], (query.get("kind") or ["any"])[0]))
         if method == "GET" and route == "/api/job":

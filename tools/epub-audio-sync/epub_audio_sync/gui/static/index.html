@@ -59,6 +59,7 @@
       <div><label for="model">Whisper model</label><select id="model"></select></div>
       <div><label for="device">Device</label><select id="device"></select></div>
       <div><label for="compute">Compute type</label><select id="compute"></select></div>
+      <div><label for="threads">CPU threads</label><input type="number" id="threads" min="0" max="256" step="1"><p class="hint" id="threads-hint"></p></div>
       <div><label for="language">Language (ISO 639-3)</label><input type="text" id="language" maxlength="3"></div>
       <div><label for="cov">Minimum sentence match: <span id="cov-val"></span></label><input type="range" id="cov" min="0" max="1" step="0.05"><p class="hint">A sentence needs this share of its words found in the transcript to get a time. Lower keeps more sentences but risks wrong times.</p></div>
     </div>
@@ -265,7 +266,7 @@ $('start').onclick = async () => {
   try {
     render(await api('POST', '/api/job', {
       epub: $('epub').value.trim(), audio, output: $('output').value.trim(),
-      options: { whisperModel: $('model').value, device: $('device').value, computeType: $('compute').value, language: $('language').value, minCoverage: Number($('cov').value), reuseTranscript: $('reuse').checked },
+      options: { whisperModel: $('model').value, device: $('device').value, computeType: $('compute').value, language: $('language').value, minCoverage: Number($('cov').value), reuseTranscript: $('reuse').checked, threads: Number($('threads').value) || 0 },
     }))
   } catch (e) { $('detail').textContent = e.message; $('bar').className = 'bar error' }
 }
@@ -318,6 +319,8 @@ $('upload').onclick = async () => {
   $('preset').replaceChildren(...CONFIG.presets.map((p) => el('option', { value: p.id, textContent: p.label })), el('option', { value: 'custom', textContent: 'Custom' }))
   fillSelect($('model'), CONFIG.models); fillSelect($('device'), CONFIG.devices); fillSelect($('compute'), CONFIG.computeTypes)
   $('language').value = CONFIG.defaults.language; $('cov').value = CONFIG.defaults.minCoverage; $('cov').oninput(); $('reuse').checked = CONFIG.defaults.reuseTranscript
+  $('threads').value = CONFIG.defaults.threads
+  $('threads-hint').textContent = `0 = automatic: ${CONFIG.cpu.autoThreads} on this computer (${CONFIG.cpu.logical} logical cores; about one per physical core is usually fastest). The run's log shows the number used.`
   $('preset').value = CONFIG.defaultPreset; applyPreset(CONFIG.defaultPreset)
   const saved = JSON.parse(localStorage.getItem('ebsync.abs') || 'null')
   if (saved) { $('server').value = saved.server || ''; $('token').value = saved.token || ''; $('remember').checked = true }

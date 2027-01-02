@@ -370,3 +370,21 @@ def test_telemetry_is_off_by_default_but_user_choice_wins(monkeypatch):
     monkeypatch.setenv("PYANNOTE_METRICS_ENABLED", "1")
     cli._disable_telemetry()
     assert os.environ["PYANNOTE_METRICS_ENABLED"] == "1"
+
+
+def test_threads_option_is_validated_and_passed(tmp_path):
+    from epub_audio_sync.gui import presets
+    epub = tmp_path / "b.epub"; epub.write_bytes(b"x")
+    audio = tmp_path / "a.mp3"; audio.write_bytes(b"x")
+    body = {"epub": str(epub), "audio": [str(audio)], "output": str(tmp_path / "m.json"),
+            "options": {"threads": 10, "reuseTranscript": False}}
+    job = presets.validate_job(body)
+    cmd = presets.build_command(job, "python")
+    assert cmd[cmd.index("--threads") + 1] == "10"
+    body["options"]["threads"] = 0
+    assert "--threads" not in presets.build_command(presets.validate_job(body), "python")
+    import pytest
+    for bad in (-1, 999, "lots"):
+        body["options"]["threads"] = bad
+        with pytest.raises(presets.RequestError):
+            presets.validate_job(body)
