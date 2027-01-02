@@ -16,6 +16,7 @@ const anthologyStories = require('../utils/anthologyStories')
 const chapterShift = require('../utils/chapterShift')
 const { getAudioMimeTypeFromExtname, encodeUriPath, filePathToPOSIX, isSameOrSubPath, sanitizeFilename, buildBookOrganizeRelParts } = require('../utils/fileUtils')
 const { planMoveIntoSubfolder, moveFiles } = require('../utils/organizeFiles')
+const LibraryFile = require('../objects/files/LibraryFile')
 const Watcher = require('../Watcher')
 const LibraryItemScanner = require('../scanner/LibraryItemScanner')
 const AudioFileScanner = require('../scanner/AudioFileScanner')
@@ -26,6 +27,7 @@ const CacheManager = require('../managers/CacheManager')
 const CoverManager = require('../managers/CoverManager')
 const ShareManager = require('../managers/ShareManager')
 const EbookSyncManager = require('../managers/EbookSyncManager')
+const LinkedEbookManager = require('../managers/LinkedEbookManager')
 
 /**
  * @typedef RequestUserObject
@@ -1384,12 +1386,13 @@ class LibraryItemController {
   async getEBookFile(req, res) {
     let ebookFile = null
     if (req.params.fileid) {
-      ebookFile = req.libraryItem.getLibraryFileWithIno(req.params.fileid)
+      ebookFile = req.libraryFile
       if (!ebookFile?.isEBookFile) {
         Logger.error(`[LibraryItemController] Invalid ebook file id "${req.params.fileid}"`)
         return res.status(400).send('Invalid ebook file id')
       }
     } else {
+      await LinkedEbookManager.refresh(req.libraryItem)
       ebookFile = req.libraryItem.media.ebookFile
     }
 
@@ -1471,6 +1474,38 @@ class LibraryItemController {
     await req.libraryItem.save()
 
     SocketAuthority.libraryItemEmitter('item_updated', req.libraryItem)
+    res.sendStatus(200)
+  }
+
+  /**
+   * Fork: POST /api/items/:id/linked-ebook (admin)
+   * Use an ebook file outside the book's folder as its primary ebook.
+   *
+   * @param {LibraryItemControllerRequest} req
+   * @param {Response} res
+   */
+  async linkEbook(req, res) {
+    if (!req.user.isAdminOrUp) return res.sendStatus(403)
+    const target = await LinkedEbookManager.getLinkTarget(req.libraryItem, req.body?.path)
+    if (target.error) return res.status(400).send(target.error)
+    await LinkedEbookManager.setPrimaryEbook(req.libraryItem, target.ebookFile)
+    Logger.info(`[LibraryItemController] User "${req.user.username}" linked ebook "${target.ebookFile.metadata.path}" to "${req.libraryItem.media.title}"`)
+    res.json({ ebookFile: target.ebookFile })
+  }
+
+  /**
+   * Fork: DELETE /api/items/:id/linked-ebook (admin)
+   * Remove the link. The ebook file itself is not touched.
+   *
+   * @param {LibraryItemControllerRequest} req
+   * @param {Response} res
+   */
+  async unlinkEbook(req, res) {
+    if (!req.user.isAdminOrUp) return res.sendStatus(403)
+    if (!req.libraryItem.isBook || !req.libraryItem.media.ebookFile?.isLinked) return res.status(404).send('This book has no linked ebook')
+    const library = await Database.libraryModel.findByPk(req.libraryItem.libraryId)
+    await LinkedEbookManager.unlink(req.libraryItem, !!library?.settings?.audiobooksOnly)
+    Logger.info(`[LibraryItemController] User "${req.user.username}" unlinked the ebook of "${req.libraryItem.media.title}"`)
     res.sendStatus(200)
   }
 
@@ -1558,6 +1593,7 @@ class LibraryItemController {
     if (!req.user.isAdminOrUp) return res.sendStatus(403)
     const language = typeof req.body?.language === 'string' ? req.body.language.trim().toLowerCase() : undefined
     if (language && !/^[a-z]{2,3}$/.test(language)) return res.status(400).send('language must be a two or three letter code')
+    await LinkedEbookManager.refresh(req.libraryItem)
     const result = this.ebookSyncManager.start(req.libraryItem, { language })
     if (result.error) return res.status(400).send(result.error)
     res.json({ task: result.task.toJSON() })
@@ -1720,6 +1756,12 @@ class LibraryItemController {
     // For library file routes, get the library file
     if (req.params.fileid) {
       req.libraryFile = req.libraryItem.getLibraryFileWithIno(req.params.fileid)
+      // Fork: a linked ebook is outside the item's folder, so it can be read but not deleted or changed
+      const ebookFile = req.libraryItem.isBook ? req.libraryItem.media.ebookFile : null
+      if (!req.libraryFile && req.method === 'GET' && ebookFile?.isLinked && ebookFile.ino === req.params.fileid) {
+        await LinkedEbookManager.refresh(req.libraryItem)
+        req.libraryFile = new LibraryFile(req.libraryItem.media.ebookFile)
+      }
       if (!req.libraryFile) {
         Logger.error(`[LibraryItemController] Library file "${req.params.fileid}" does not exist for library item`)
         return res.sendStatus(404)

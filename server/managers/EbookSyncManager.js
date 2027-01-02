@@ -5,6 +5,7 @@ const fs = require('../libs/fsExtra')
 const StreamZip = require('../libs/nodeStreamZip')
 const Logger = require('../Logger')
 const TaskManager = require('./TaskManager')
+const LinkedEbookManager = require('./LinkedEbookManager')
 const Task = require('../objects/Task')
 const SocketAuthority = require('../SocketAuthority')
 const Database = require('../Database')
@@ -376,6 +377,7 @@ class EbookSyncManager {
   async importMap(libraryItemId, doc) {
     const libraryItem = await Database.libraryItemModel.getExpandedById(libraryItemId)
     if (!libraryItem?.media) return { error: 'The book no longer exists' }
+    await LinkedEbookManager.refresh(libraryItem)
     const reason = this.getUnavailableReason(libraryItem)
     if (reason) return { error: reason }
     const { epubPath, ebookFileIno, tracks, audioDurationMs } = EbookSyncManager.getSources(libraryItem)

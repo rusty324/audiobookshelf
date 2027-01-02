@@ -10,6 +10,7 @@ const SocketAuthority = require('../SocketAuthority')
  * @typedef EBookFileObject
  * @property {string} ino
  * @property {string} ebookFormat
+ * @property {boolean} [isLinked] fork: the file is outside the item's folder, see LinkedEbookManager
  * @property {number} addedAt
  * @property {number} updatedAt
  * @property {{filename:string, ext:string, path:string, relPath:strFing, size:number, mtimeMs:number, ctimeMs:number, birthtimeMs:number}} metadata

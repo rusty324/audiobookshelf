@@ -48,6 +48,8 @@ services:
     volumes:
       - ${AUDIOBOOKS_DIR:-/mnt/media/audiobooks}:${AUDIOBOOKS_MOUNT:-/audiobooks}:ro
       # - /mnt/media/podcasts:/podcasts:ro
+      # Ebooks to link to audiobooks (Link ebook on the item page)
+      # - /mnt/media/ebooks:/mnt/media/ebooks:ro
       - ./fork-data/react/config:/config
       - ./fork-data/react/metadata:/metadata
     restart: unless-stopped

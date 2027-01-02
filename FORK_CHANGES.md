@@ -542,6 +542,20 @@ The pencil on a **Series** chip in the book editor used to edit only the sequenc
 - React: `src/components/ui/TwoStageMultiSelect.tsx` (`splitFullText`, rename handling), `MultiSelect.tsx` and `Pill.tsx` (optional edit suggestions as a `<datalist>`, its dropdown arrow hidden). Test: `cypress/tests/components/ui/TwoStageMultiSelect.cy.tsx`.
 - Verified in Chromium against a scratch server at 1280px and iPhone 13 mini (375px): renaming "The Expanse #1" to a new name moved only that book to a new series; renaming it back with different case put it back in "The Expanse" with the stored spelling, and the empty series was removed.
 
+### Linked ebooks (server PR; React PR)
+
+An audiobook can use an ebook file outside its own folder, such as one in a Calibre library, as its primary ebook. On the item page, admins pick **Link ebook** in the more-menu and browse to the file or paste its path. Reading, progress, downloads, send to device and sync maps then work as for any primary ebook. **Unlink ebook** is in the Ebook Files table.
+
+- **The server must be able to see the file.** In Docker, mount the ebook folder (read-only is enough) and use the path inside the container.
+- **Stored as `isLinked: true` on the book's `ebookFile`**, with no new table or column. It is deliberately not in `libraryFiles`: the scanner drops files that are not in the item's folder, and the delete-file route deletes what is listed there. So nothing in the app can delete, move or write a linked file.
+- **Scans keep the link**, and do not take metadata or a cover from the linked ebook. An ebook in the book's own folder is supplementary while a link exists and becomes primary again on unlink.
+- **Calibre renames are followed.** Editing a title or author in Calibre moves the file. When the path is gone, the book id in the folder name (`Title (1532)`) is looked up in the same Calibre library (recognized by its `metadata.db`). This happens when the ebook is opened or the book is re-scanned. If nothing is found the link is kept, since the drive may only be unmounted.
+- **Picker:** it remembers the last Calibre library (or folder) in the browser and opens the matching author and title folder if the names match exactly.
+- **Limits:** one linked ebook per book; making a folder ebook primary replaces the link; the item's Download (zip of its folder) does not include the linked file.
+- Server: `server/managers/LinkedEbookManager.js`; `POST`/`DELETE /api/items/:id/linked-ebook` (admin); `GET /api/filesystem?ebooks=1` also lists ebook files; small edits in `BookScanner.js`, `LibraryItemController.js` (middleware, `getEBookFile`), `EmailController.js` and `EbookSyncManager.js`. Tests: `test/server/managers/LinkedEbookManager.test.js`.
+- React: `LinkEbookModal.tsx`, `EbookFilesTable.tsx`, `useMediaCardActions.ts`, `src/lib/linkedEbook.ts`.
+- Verified in Chromium against the production build: link, read, file download by id, a refused path, a Calibre rename followed by a re-scan, unlink, and the picker at iPhone 15 size. Not verified: a real Calibre library, the mobile apps, Windows.
+
 ## 2. Tooling and infrastructure
 
 ### Throwaway test instance (`test-server/`)

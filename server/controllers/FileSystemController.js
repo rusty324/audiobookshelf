@@ -6,6 +6,7 @@ const { toNumber } = require('../utils/index')
 const fileUtils = require('../utils/fileUtils')
 const uploadPath = require('../utils/uploadPath')
 const Database = require('../Database')
+const globals = require('../utils/globals')
 
 /**
  * @typedef RequestUserObject
@@ -71,9 +72,19 @@ class FileSystemController {
       return !excludedDirs.includes(dir.path)
     })
 
+    // Fork: also list the ebook files in the folder, for linking one to an audiobook
+    let ebooks
+    if (req.query.ebooks === '1') {
+      const entries = relpath ? await fs.readdir(relpath, { withFileTypes: true }).catch(() => []) : []
+      ebooks = entries
+        .filter((entry) => !entry.isDirectory() && globals.SupportedEbookTypes.includes(Path.extname(entry.name).slice(1).toLowerCase()))
+        .map((entry) => ({ path: fileUtils.filePathToPOSIX(Path.join(relpath, entry.name)), filename: entry.name }))
+    }
+
     res.json({
       posix: !global.isWin,
-      directories
+      directories,
+      ebooks
     })
   }
 
