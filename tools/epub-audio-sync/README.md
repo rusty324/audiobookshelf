@@ -73,7 +73,15 @@ python -m epub_audio_sync sync book.epub book.m4b \
 
 Options: `--whisper-model` (default `small`; `large-v3` on a GPU), `--device`
 (`cpu`/`cuda`), `--compute-type` (`int8` on CPU, `float16` on GPU),
-`--min-coverage`, `--language`.
+`--min-coverage`, `--language`, `--threads` (CPU threads for Whisper; default
+one per physical core, at least 4, where WhisperX on its own uses 4),
+`--allow-sleep`.
+
+While a map is being made (from the command line or the GUI) the computer is
+kept from going to sleep; the screen can still turn off. This uses
+`SetThreadExecutionState` on Windows, `caffeinate` on macOS and
+`systemd-inhibit` on Linux, and is released when the run ends, fails or is
+canceled. Pass `--allow-sleep` to turn it off.
 
 ## Desktop GUI: make maps on your own computer, upload to the server
 
