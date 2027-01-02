@@ -32,11 +32,14 @@ from typing import Callable, Dict, List, Optional
 
 from .. import __version__
 from . import presets
+from ..aligner import default_threads
 
 STATIC_DIR = Path(__file__).parent / "static"
 TOOL_ROOT = Path(__file__).resolve().parents[2]  # directory containing epub_audio_sync/
 MAX_BODY = 1 << 20
 LOG_LINES = 60
+HISTORY_ITEMS = 50  # finished runs shown in the GUI
+MAX_QUEUE = 100
 
 
 # --- filesystem browsing -----------------------------------------------------
@@ -105,7 +108,12 @@ def probe_environment() -> dict:
 # --- the one running job -----------------------------------------------------
 
 class JobRunner:
-    """Runs one ``sync`` subprocess at a time and tracks its progress."""
+    """Runs one ``sync`` subprocess at a time and tracks its progress.
+
+    Jobs added with :meth:`enqueue` wait in a queue and start one after another
+    as each run ends (done, failed or canceled). Canceling stops only the
+    running job; the queue carries on. Finished runs are kept in ``history``.
+    """
 
     def __init__(self, python: str = sys.executable,
                  command_builder: Callable[[dict, str], List[str]] = presets.build_command):
@@ -116,6 +124,15 @@ class JobRunner:
         self._state: dict = {"state": "idle"}
         self._log: collections.deque = collections.deque(maxlen=LOG_LINES)
         self._cancel = False
+        self._queue: List[dict] = []
+        self._history: collections.deque = collections.deque(maxlen=HISTORY_ITEMS)
+        self._next_id = 1
+        self._closed = False
+
+    @staticmethod
+    def _describe(job: dict) -> dict:
+        return {"title": Path(job["epub"]).stem, "output": job["output"],
+                "model": job.get("model"), "device": job.get("device")}
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -123,7 +140,34 @@ class JobRunner:
             s["log"] = list(self._log)
             if s.get("state") == "running":
                 s["elapsedSec"] = int(time.time() - s["startedAt"])
+            s["queue"] = [{"id": q["id"], **self._describe(q["job"])} for q in self._queue]
+            s["history"] = list(self._history)
             return s
+
+    def enqueue(self, job: dict) -> dict:
+        """Start ``job`` now if nothing is running, else put it in the queue."""
+        with self._lock:
+            busy = self._proc is not None or bool(self._queue)
+            if busy:
+                if len(self._queue) >= MAX_QUEUE:
+                    raise presets.RequestError(f"The queue is full ({MAX_QUEUE} books)")
+                self._queue.append({"id": self._next_id, "job": job})
+                self._next_id += 1
+        if busy:
+            return self.snapshot()
+        return self.start(job)
+
+    def remove_queued(self, item_id: Optional[int] = None) -> dict:
+        """Remove one queued job by id, or all of them when ``item_id`` is None."""
+        with self._lock:
+            if item_id is None:
+                self._queue.clear()
+            else:
+                before = len(self._queue)
+                self._queue = [q for q in self._queue if q["id"] != item_id]
+                if len(self._queue) == before:
+                    raise presets.RequestError("That book is no longer in the queue")
+        return self.snapshot()
 
     def start(self, job: dict) -> dict:
         with self._lock:
@@ -165,6 +209,8 @@ class JobRunner:
 
     def shutdown(self) -> None:
         with self._lock:
+            self._closed = True
+            self._queue.clear()
             proc = self._proc
         if proc is not None:
             proc.kill()
@@ -210,6 +256,28 @@ class JobRunner:
                 st.setdefault("error", self._log[-1] if self._log else f"The sync command exited with code {code}")
             st["elapsedSec"] = int(time.time() - st["startedAt"])
             self._proc = None
+            self._history.appendleft({
+                "title": st.get("title"), "output": st.get("output"), "state": st["state"],
+                "result": st.get("result"), "error": st.get("error"),
+                "elapsedSec": st["elapsedSec"], "finishedAt": time.time()})
+        self._start_next()
+
+    def _start_next(self) -> None:
+        """Start the next queued job, skipping any that fail to start."""
+        while True:
+            with self._lock:
+                if self._closed or self._proc is not None or not self._queue:
+                    return
+                job = self._queue.pop(0)["job"]
+            try:
+                self.start(job)
+                return
+            except Exception as exc:  # e.g. a file was moved while it waited
+                with self._lock:
+                    self._history.appendleft({
+                        **self._describe(job), "state": "error", "result": None,
+                        "error": f"Could not start: {exc}", "elapsedSec": 0,
+                        "finishedAt": time.time()})
 
 
 # --- talking to an Audiobookshelf server ---------------------------------------
@@ -385,13 +453,23 @@ class _Handler(BaseHTTPRequestHandler):
                 "version": __version__, "presets": presets.PRESETS, "defaultPreset": presets.DEFAULT_PRESET,
                 "defaults": presets.DEFAULTS, "devices": presets.DEVICES, "computeTypes": presets.COMPUTE_TYPES,
                 "models": presets.MODELS, "environment": self.server.environment,
-                "home": str(Path.home()), "platform": os.name})
+                "home": str(Path.home()), "platform": os.name,
+                "cpu": {"logical": os.cpu_count(), "autoThreads": default_threads()}})
         if method == "GET" and route == "/api/fs":
             return self._send(200, list_directory((query.get("path") or [""])[0], (query.get("kind") or ["any"])[0]))
         if method == "GET" and route == "/api/job":
             return self._send(200, runner.snapshot())
         if method == "POST" and route == "/api/job":
             return self._send(200, runner.start(presets.validate_job(self._body())))
+        if method == "POST" and route == "/api/queue":
+            return self._send(200, runner.enqueue(presets.validate_job(self._body())))
+        if method == "DELETE" and route == "/api/queue":
+            raw = (query.get("id") or [None])[0]
+            try:
+                item_id = int(raw) if raw is not None else None
+            except ValueError:
+                raise presets.RequestError("Invalid queue item") from None
+            return self._send(200, runner.remove_queued(item_id))
         if method == "DELETE" and route == "/api/job":
             return self._send(200, runner.cancel())
         if method == "POST" and route == "/api/map-info":

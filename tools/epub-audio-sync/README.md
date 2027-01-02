@@ -96,7 +96,7 @@ python -m epub_audio_sync gui --no-browser --port 9000
 
 1. **Files**: pick the EPUB and the audio file(s) (several files are one timeline,
    so put them in playing order). The sync map is saved next to the EPUB by default.
-2. **Settings**: a *preset* menu (CPU fast / better, GPU 4 GB / 8 GB / 10 GB+) fills
+2. **Settings**: *CPU threads* (0 = automatic, one per physical core) and a *preset* menu (CPU fast / better, GPU 4 GB / 8 GB / 10 GB+) fills
    the model, device and compute type; every field stays editable, and editing one
    switches the menu to *Custom*. "Reuse the transcript" skips the slow transcription
    when you re-run with the same audio, model and language (the cache file name holds
@@ -105,6 +105,12 @@ python -m epub_audio_sync gui --no-browser --port 9000
    (transcribing, timing each word, matching), with elapsed time, a log and **Cancel**.
    It reports how many sentences were timed; under 90% usually means the wrong
    files or a heavily abridged/changed text.
+   **Add to queue** instead saves the current files and settings as one book and
+   clears the files for the next one; queued books run one after another (the
+   computer is kept awake during each run). Cancel stops only the running book.
+   A *Finished* list shows each result with a button to pick its map for upload.
+   The queue lives in the GUI process, so closing the GUI drops books that have
+   not started.
 4. **Upload**: server address and an API token of an **admin** account, then choose
    the library and book. The upload goes through the same checks as the server API.
    You can also upload a map you made earlier by choosing its file.

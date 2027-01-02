@@ -61,7 +61,9 @@ DEFAULTS = {
     "language": "eng",
     "minCoverage": 0.5,
     "reuseTranscript": True,
+    "threads": 0,
 }
+MAX_THREADS = 256
 
 
 class RequestError(ValueError):
@@ -115,11 +117,18 @@ def validate_job(body: dict) -> Dict[str, object]:
         raise RequestError("Minimum coverage must be a number") from None
     if not 0 <= min_coverage <= 1:
         raise RequestError("Minimum coverage must be between 0 and 1")
+    try:
+        threads = int(opts["threads"] or 0)
+    except (TypeError, ValueError):
+        raise RequestError("CPU threads must be a whole number") from None
+    if not 0 <= threads <= MAX_THREADS:
+        raise RequestError(f"CPU threads must be between 0 (automatic) and {MAX_THREADS}")
     return {
         "epub": epub, "audio": audio, "output": str(out_path),
         "model": model, "device": opts["device"], "computeType": opts["computeType"],
         "language": language, "minCoverage": min_coverage,
         "reuseTranscript": bool(opts["reuseTranscript"]),
+        "threads": threads,
     }
 
 
@@ -150,6 +159,8 @@ def build_command(job: Dict[str, object], python: str) -> List[str]:
         "--device", job["device"], "--compute-type", job["computeType"],
         "--min-coverage", str(job["minCoverage"]),
     ]
+    if job.get("threads"):
+        cmd += ["--threads", str(job["threads"])]
     if job["reuseTranscript"]:
         cmd += ["--transcript-cache", str(transcript_cache_path(job))]
     return cmd

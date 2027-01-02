@@ -59,6 +59,7 @@
       <div><label for="model">Whisper model</label><select id="model"></select></div>
       <div><label for="device">Device</label><select id="device"></select></div>
       <div><label for="compute">Compute type</label><select id="compute"></select></div>
+      <div><label for="threads">CPU threads</label><input type="number" id="threads" min="0" max="256" step="1"><p class="hint" id="threads-hint"></p></div>
       <div><label for="language">Language (ISO 639-3)</label><input type="text" id="language" maxlength="3"></div>
       <div><label for="cov">Minimum sentence match: <span id="cov-val"></span></label><input type="range" id="cov" min="0" max="1" step="0.05"><p class="hint">A sentence needs this share of its words found in the transcript to get a time. Lower keeps more sentences but risks wrong times.</p></div>
     </div>
@@ -67,11 +68,20 @@
 
   <section id="s-run">
     <h2>3. Make the map</h2>
-    <div class="row"><button id="start" class="primary" type="button">Start</button><button id="cancel" class="danger hidden" type="button">Cancel</button><span class="status" id="status"></span></div>
+    <div class="row"><button id="start" class="primary" type="button">Start</button><button id="enqueue" type="button">Add to queue</button><button id="cancel" class="danger hidden" type="button">Cancel</button><span class="status" id="status"></span></div>
+    <p class="hint">Add to queue saves the files and settings above as one book, so you can set up the next one. Queued books run one after another; Cancel stops only the book that is running.</p>
     <div class="bar" id="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Progress"><div></div></div>
     <div class="hint" id="detail"></div>
     <div id="result"></div>
     <details><summary class="hint">Log</summary><pre id="log"></pre></details>
+    <div id="queue-box" class="hidden">
+      <div class="row" style="margin-top:12px"><h2 style="margin:0;flex:1">Queue</h2><button id="clear-queue" type="button" class="danger">Clear queue</button></div>
+      <ol class="files" id="queue"></ol>
+    </div>
+    <div id="history-box" class="hidden">
+      <h2 style="margin:12px 0 0">Finished</h2>
+      <ol class="files" id="history"></ol>
+    </div>
   </section>
 
   <section id="s-upload">
@@ -245,7 +255,7 @@ function render(job) {
   const status = { idle: '', running: `${pct}%`, done: 'Done', error: 'Failed', canceled: 'Canceled' }[job.state]
   $('status').textContent = status
   let detail = ''
-  if (running) detail = `${STAGES[job.stage] || job.stage}${job.files > 1 ? ` · file ${job.file} of ${job.files}` : ''} · ${fmtTime(job.elapsedSec || 0)} elapsed`
+  if (running) detail = `${job.title ? job.title + ': ' : ''}${STAGES[job.stage] || job.stage}${job.files > 1 ? ` · file ${job.file} of ${job.files}` : ''} · ${fmtTime(job.elapsedSec || 0)} elapsed`
   else if (job.state === 'error') detail = job.error || ''
   else if (job.state === 'done') detail = `Finished in ${fmtTime(job.elapsedSec || 0)}.`
   $('detail').textContent = detail
@@ -256,18 +266,48 @@ function render(job) {
     $('map').value = job.output
   }
   $('log').textContent = (job.log || []).join('\n')
-  if (running && !pollTimer) pollTimer = setInterval(poll, 1000)
-  if (!running && pollTimer) { clearInterval(pollTimer); pollTimer = null }
+  renderQueue(job)
+  const busy = running || (job.queue || []).length > 0  // keep polling across the switch to the next book
+  if (busy && !pollTimer) pollTimer = setInterval(poll, 1000)
+  if (!busy && pollTimer) { clearInterval(pollTimer); pollTimer = null }
 }
 async function poll() { try { render(await api('GET', '/api/job')) } catch (e) { $('detail').textContent = e.message } }
+const jobBody = () => ({
+  epub: $('epub').value.trim(), audio, output: $('output').value.trim(),
+  options: { whisperModel: $('model').value, device: $('device').value, computeType: $('compute').value, language: $('language').value, minCoverage: Number($('cov').value), reuseTranscript: $('reuse').checked, threads: Number($('threads').value) || 0 },
+})
 $('start').onclick = async () => {
   $('result').replaceChildren(); $('detail').textContent = ''
+  try { render(await api('POST', '/api/job', jobBody())) } catch (e) { $('detail').textContent = e.message; $('bar').className = 'bar error' }
+}
+$('enqueue').onclick = async () => {
   try {
-    render(await api('POST', '/api/job', {
-      epub: $('epub').value.trim(), audio, output: $('output').value.trim(),
-      options: { whisperModel: $('model').value, device: $('device').value, computeType: $('compute').value, language: $('language').value, minCoverage: Number($('cov').value), reuseTranscript: $('reuse').checked },
-    }))
-  } catch (e) { $('detail').textContent = e.message; $('bar').className = 'bar error' }
+    const job = await api('POST', '/api/queue', jobBody())
+    render(job)
+    // Clear the files so the next book starts fresh; settings stay.
+    $('epub').value = ''; audio.length = 0; renderAudio(); $('output').value = ''; delete $('output').dataset.edited
+  } catch (e) { $('detail').textContent = e.message }
+}
+$('clear-queue').onclick = async () => { try { render(await api('DELETE', '/api/queue')) } catch (e) { $('detail').textContent = e.message } }
+function renderQueue(job) {
+  const queue = job.queue || [], history = job.history || []
+  $('queue-box').classList.toggle('hidden', !queue.length)
+  $('queue').replaceChildren(...queue.map((q, i) => {
+    const b = el('button', { type: 'button', textContent: '✕', title: 'Remove from queue' }); b.setAttribute('aria-label', 'Remove from queue')
+    b.onclick = async () => { try { render(await api('DELETE', '/api/queue?id=' + q.id)) } catch (e) { $('detail').textContent = e.message } }
+    return el('li', {}, el('span', { textContent: `${i + 1}. ${q.title} (${q.model}, ${q.device}) → ${q.output}` }), b)
+  }))
+  $('history-box').classList.toggle('hidden', !history.length)
+  $('history').replaceChildren(...history.map((h) => {
+    const r = h.result, what = { done: r ? `${Math.round(r.coverage * 100)}% timed` : 'Done', error: 'Failed: ' + (h.error || ''), canceled: 'Canceled' }[h.state] || h.state
+    const li = el('li', {}, el('span', { textContent: `${h.title}: ${what} · ${fmtTime(h.elapsedSec || 0)}` }))
+    if (h.state === 'done') {
+      const b = el('button', { type: 'button', textContent: 'Use for upload' })
+      b.onclick = () => { $('map').value = h.output; $('s-upload').scrollIntoView({ behavior: 'smooth' }) }
+      li.append(b)
+    }
+    return li
+  }))
 }
 $('cancel').onclick = async () => { try { render(await api('DELETE', '/api/job')) } catch (e) { $('detail').textContent = e.message } }
 
@@ -318,6 +358,8 @@ $('upload').onclick = async () => {
   $('preset').replaceChildren(...CONFIG.presets.map((p) => el('option', { value: p.id, textContent: p.label })), el('option', { value: 'custom', textContent: 'Custom' }))
   fillSelect($('model'), CONFIG.models); fillSelect($('device'), CONFIG.devices); fillSelect($('compute'), CONFIG.computeTypes)
   $('language').value = CONFIG.defaults.language; $('cov').value = CONFIG.defaults.minCoverage; $('cov').oninput(); $('reuse').checked = CONFIG.defaults.reuseTranscript
+  $('threads').value = CONFIG.defaults.threads
+  $('threads-hint').textContent = `0 = automatic: ${CONFIG.cpu.autoThreads} on this computer (${CONFIG.cpu.logical} logical cores; about one per physical core is usually fastest). The run's log shows the number used.`
   $('preset').value = CONFIG.defaultPreset; applyPreset(CONFIG.defaultPreset)
   const saved = JSON.parse(localStorage.getItem('ebsync.abs') || 'null')
   if (saved) { $('server').value = saved.server || ''; $('token').value = saved.token || ''; $('remember').checked = true }
